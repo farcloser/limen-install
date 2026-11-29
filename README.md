@@ -70,7 +70,7 @@ root now; the toolset's packages in it are dead weight until pruned, harmless. T
 `limen-install-agent` again: the sessions' root moves with it. The bot key's peers name the
 fork's `ssh` and `ssh-keygen` by store path, and the store moved with the root, so the agent
 refuses every signature until the new path is a peer: `taciturn key peers <name> -add
-'path=<root>/store/pkgs/github_release/github.com/forkcloser/openssh/*/*/*/bin/ssh'`, the
+'path=<root>/store/pkgs/github_release/github.com/packcloser/openssh/*/*/*/bin/ssh'`, the
 same with `ssh-keygen`, and the same two under the sessions' root
 (`~/.local/share/limen-agent/hermetic/store/pkgs/…`, which a session's bare `ssh` resolves
 to, see below), then `-remove` the entries under the aqua root; the script's verify
@@ -81,7 +81,7 @@ step prints the two commands with the path filled in when it meets the refusal.
 The root's pins are the machine toolset: `limen`; `gh`, so that `limen github` and the
 update-App steps of `limen bootstrap` run from any directory (inside a project, the
 project's own `gh` pin answers instead); and on macOS/arm64
-[forkcloser/openssh](https://github.com/forkcloser/openssh) — OpenSSH with security keys
+[packcloser/openssh](https://github.com/packcloser/openssh) — OpenSSH with security keys
 built in (`ssh`, `ssh-agent`, `ssh-add`, `ssh-keygen`, `ssh-keyscan`, `scp`, `sftp`,
 `ssh-agent-install`, `sshd-install`, `sshd-uninstall`) and
 [forkcloser/taciturn](https://github.com/forkcloser/taciturn), the ssh-agent for Secure
@@ -184,7 +184,7 @@ What it does (idempotent — re-run to converge):
   HTTP CONNECT tunnel through the sandbox's egress proxy. The sandbox's own ssh
   wiring uses an unauthenticated `nc`, which its proxy refuses.
 - **Signing wrapper**: `~/.claude/bin/ssh-keygen-agent`, the toolset's `ssh-keygen`
-  (forkcloser/openssh, by its real path: a session's hermetic root carries no openssh,
+  (packcloser/openssh, by its real path: a session's hermetic root carries no openssh,
   so the toolset's link resolves nothing there) with the agent socket pinned inside
   it. The sandbox rewrites
   `SSH_AUTH_SOCK` to a launchd socket it then denies — even when
