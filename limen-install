@@ -339,7 +339,7 @@ registries:
     type: local
     path: registry.yaml
 packages:
-  - name: farcloser/limen@v0.31.0 # renovate: depName=farcloser/limen
+  - name: farcloser/limen@v0.32.0 # renovate: depName=farcloser/limen
     registry: farcloser
   - name: cli/cli@v2.105.0 # renovate: depName=cli/cli
     registry: farcloser
