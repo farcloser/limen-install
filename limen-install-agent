@@ -16,7 +16,7 @@
 # ssh reads through SSH_CONFIG_INCLUDE, makes that command work as it is
 # (README, "Inside a session").
 #
-# The ssh client and the signer are the fork's, forkcloser/openssh from the
+# The ssh client and the signer are the fork's, packcloser/openssh from the
 # machine toolset (security keys and ECDSA built in, the latter since it links
 # LibreSSL), named by real path: a session's hermetic root carries no
 # openssh, so the toolset's link resolves nothing there, and git execs
@@ -119,8 +119,8 @@ MACHINE_HERMETIC="$(command -v hermetic)"
 readonly MACHINE_HERMETIC
 FORK_SSH="$(cd / && "$MACHINE_HERMETIC" which ssh 2>/dev/null || true)"
 case "$FORK_SSH" in
-  */github.com/forkcloser/openssh/*/bin/ssh) ;;
-  *) err "ssh resolves to ${FORK_SSH:-nothing}, not to forkcloser/openssh from the machine toolset — run limen-install first"; exit 1 ;;
+  */github.com/packcloser/openssh/*/bin/ssh) ;;
+  *) err "ssh resolves to ${FORK_SSH:-nothing}, not to packcloser/openssh from the machine toolset — run limen-install first"; exit 1 ;;
 esac
 readonly FORK_SSH FORK_KEYGEN="$FORK_SSH-keygen" FORK_ADD="$FORK_SSH-add"
 # The fork's two clients as taciturn's peer globs: the store's package
@@ -151,7 +151,7 @@ readonly GITCONFIG="$CLAUDE_HOME/gitconfig" GITIGNORE="$CLAUDE_HOME/gitignore"
 readonly SETTINGS="$CLAUDE_HOME/settings.json"
 readonly AGENT_HERMETIC="$AGENT_ROOT/hermetic" AGENT_HOME="$AGENT_ROOT/home"
 readonly SESSION_SSH_CONFIG="$AGENT_ROOT/ssh_config"
-readonly AGENT_FORK_GLOB="$AGENT_HERMETIC/store/pkgs/github_release/github.com/forkcloser/openssh/*/*/*/bin"
+readonly AGENT_FORK_GLOB="$AGENT_HERMETIC/store/pkgs/github_release/github.com/packcloser/openssh/*/*/*/bin"
 
 # A file written whole beside its place and renamed into it, with its mode:
 # sessions read these files and run these scripts while this runs, and one
@@ -261,7 +261,7 @@ PY
   # execs gpg.ssh.program directly — so the socket is pinned in a wrapper.
   put 0755 "$SIGNER" <<SH
 #!/bin/sh
-# Written by limen-install-agent: the fork's ssh-keygen (forkcloser/openssh, the
+# Written by limen-install-agent: the fork's ssh-keygen (packcloser/openssh, the
 # machine toolset's pin, by real path) with the agent socket pinned, because the
 # Claude Code sandbox rewrites SSH_AUTH_SOCK to a socket it then denies.
 SSH_AUTH_SOCK='$AGENT_SOCKET'

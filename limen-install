@@ -343,7 +343,7 @@ packages:
     registry: farcloser
   - name: cli/cli@v2.105.0 # renovate: depName=cli/cli
     registry: farcloser
-  - name: forkcloser/openssh@v10.6.2.1 # renovate: depName=forkcloser/openssh
+  - name: packcloser/openssh@v10.6.2.2 # renovate: depName=packcloser/openssh
     registry: farcloser
   - name: forkcloser/taciturn@v0.4.0 # renovate: depName=forkcloser/taciturn
     registry: farcloser
@@ -420,16 +420,17 @@ packages:
       - linux
       - windows
   # OpenSSH with security keys built in, relocatable, darwin/arm64 only: the
-  # package is skipped elsewhere. The entry is the one forkcloser/openssh's
+  # package is skipped elsewhere. The entry is the one packcloser/openssh's
   # README carries; the release attests every asset and ships checksums.txt.
-  # From v10.6.1.6 the release is made by limen's Apple release lane, a
-  # reusable workflow, and the attestation's signer is the called workflow,
-  # not openssh's own (v10.6.1.5 published nothing); the earlier releases
-  # were signed by openssh's.
+  # The release is made by limen's Apple release lane, a reusable workflow,
+  # and the attestation's signer is the called workflow, not openssh's own.
+  # The releases before v10.6.2.2 were cut under forkcloser/openssh and verify
+  # nowhere since the repository moved: GitHub answers a repository-scoped
+  # attestation lookup with 404 after a transfer.
   - type: github_release
-    repo_owner: forkcloser
+    repo_owner: packcloser
     repo_name: openssh
-    description: OpenSSH with security keys built in, relocatable, darwin/arm64 (forkcloser/openssh)
+    description: OpenSSH with security keys built in, relocatable, darwin/arm64 (packcloser/openssh)
     asset: openssh_{{trimV .Version}}_{{.OS}}_{{.Arch}}.tar.gz
     format: tar.gz
     files:
@@ -453,14 +454,6 @@ packages:
         src: openssh_{{trimV .Version}}_{{.OS}}_{{.Arch}}/bin/sshd-install
       - name: sshd-uninstall
         src: openssh_{{trimV .Version}}_{{.OS}}_{{.Arch}}/bin/sshd-uninstall
-    # version_overrides is consulted only when the entry itself carries a
-    # version_constraint; without this line every version takes the fields
-    # above. An override sets only the fields it names.
-    version_constraint: semver(">= 10.6.1.6")
-    version_overrides:
-      - version_constraint: semver("< 10.6.1.6")
-        github_artifact_attestations:
-          signer_workflow: forkcloser/openssh/.github/workflows/release.yaml
     checksum:
       type: github_release
       asset: checksums.txt
