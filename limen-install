@@ -341,7 +341,7 @@ registries:
 packages:
   - name: farcloser/limen@v0.32.0 # renovate: depName=farcloser/limen
     registry: farcloser
-  - name: cli/cli@v2.105.0 # renovate: depName=cli/cli
+  - name: cli/cli@v2.106.0 # renovate: depName=cli/cli
     registry: farcloser
   - name: packcloser/openssh@v10.6.2.2 # renovate: depName=packcloser/openssh
     registry: farcloser
