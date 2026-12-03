@@ -37,12 +37,12 @@ $ProgressPreference = 'SilentlyContinue'
 # change with it: update-installer-checksum.yaml recomputes them on Renovate's
 # branch, so the five always move together.
 # renovate: depName=git-for-windows/git
-$GitTag = 'v2.56.1.windows.1'
+$GitTag = 'v2.56.1.windows.2'
 $GitSha256 = @{
-    'Git-64-bit.exe'            = 'c330c72e10b408cc39994bfefdb63542b0d93d21699325c3e0bd874af8a5a559'
-    'Git-arm64.exe'             = '6fe770b534a459d1158011e6ec0cd8390a3bcf44e542bee9e9a650310e111234'
-    'PortableGit-64-bit.7z.exe' = '9dd04a608ceb5f6ab32a73709e0ecb159d211da71b697c45ff81f6dd0c6b49c7'
-    'PortableGit-arm64.7z.exe'  = '0dca0d9f760924a7e6752235d7dd6eb1a9b508ee714b6ed15d89252e5a58c5c9'
+    'Git-64-bit.exe'            = '4666c08263a3d9e2b2631cc27a4b4b4fac67ce9815470b8fe10219dc09bd8b1f'
+    'Git-arm64.exe'             = '5ff5bb442ad5cfead030b4a3e490dc7e7d74b83f3a6b1ed85c8e66529c36cbff'
+    'PortableGit-64-bit.7z.exe' = '61c3b2828a05e801c8b0f70abfd6df3d8af8c25dfd117d96aadb28f6f326f391'
+    'PortableGit-arm64.7z.exe'  = '6f417e0941afd7fb2db81ffea2984bb77b8df23e595cb183bc38fb3b6d43e30e'
 }
 
 function Log($m) { Write-Host "> $m" }
