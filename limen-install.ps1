@@ -37,7 +37,7 @@ $ProgressPreference = 'SilentlyContinue'
 # change with it: update-installer-checksum.yaml recomputes them on Renovate's
 # branch, so the five always move together.
 # renovate: depName=git-for-windows/git
-$GitTag = 'v2.56.1.windows.1'
+$GitTag = 'v2.56.1.windows.2'
 $GitSha256 = @{
     'Git-64-bit.exe'            = 'c330c72e10b408cc39994bfefdb63542b0d93d21699325c3e0bd874af8a5a559'
     'Git-arm64.exe'             = '6fe770b534a459d1158011e6ec0cd8390a3bcf44e542bee9e9a650310e111234'
