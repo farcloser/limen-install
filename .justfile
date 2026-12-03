@@ -400,11 +400,11 @@ smoke:
         [ "$(ran v0.10.0 1)" = '1 ran v0.9.0, ended: v0.10.0 1' ] || { echo "limen-install: a later release whose installer failed, in the runner: $(ran v0.10.0 1)" >&2; exit 1; }
         if [ -n "${GITHUB_ACTIONS:-}" ]; then
             domain="gui/$(id -u)"
-            for label in world.farcloser.limen-install org.forkcloser.ssh_agent; do
+            for label in world.farcloser.limen-install org.packcloser.ssh_agent; do
                 launchctl print "$domain/$label" > /dev/null
                 launchctl bootout "$domain/$label"
             done
-            for label in org.forkcloser.sshd org.forkcloser.taciturn; do
+            for label in org.packcloser.sshd org.forkcloser.taciturn; do
                 if launchctl print "$domain/$label" > /dev/null 2>&1; then
                     echo "limen-install: $label was not loaded and the run loaded it" >&2
                     exit 1
