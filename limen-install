@@ -343,7 +343,7 @@ packages:
     registry: farcloser
   - name: cli/cli@v2.106.0 # renovate: depName=cli/cli
     registry: farcloser
-  - name: packcloser/openssh@v10.6.2.2 # renovate: depName=packcloser/openssh
+  - name: packcloser/openssh@v10.6.2.3 # renovate: depName=packcloser/openssh
     registry: farcloser
   - name: forkcloser/taciturn@v0.4.0 # renovate: depName=forkcloser/taciturn
     registry: farcloser
@@ -563,7 +563,7 @@ toolset_which() { "$(hermetic_bin)" which "$1" 2>/dev/null; }
 # holds back: the smoke installs into a throwaway HOME that shares the
 # machine's launchd domain, and it says so with LIMEN_INSTALL_NO_LAUNCHD,
 # which keeps every service, this one and the nightly job, unloaded.
-readonly SSH_AGENT_LABEL="org.forkcloser.ssh_agent"
+readonly SSH_AGENT_LABEL="org.packcloser.ssh_agent"
 refresh_ssh_agent() {
   is_macos || return 0
   local pkg running
@@ -594,12 +594,12 @@ refresh_ssh_agent() {
 # The server is the human's switch, never this script's: the package's
 # sshd-install turns it on, sshd-uninstall off, and launchd's state is the
 # only truth. An update keeps a loaded server on the pinned package the way it
-# keeps the agent — when gui/<uid>/org.forkcloser.sshd runs another package,
+# keeps the agent — when gui/<uid>/org.packcloser.sshd runs another package,
 # the pinned package's sshd-install moves it — and a server that is not loaded
 # is off: nothing is run, nothing is suggested. The program is read from
 # launchctl's own `program =` line, so the step does not depend on what the
 # package names its launchd entry point.
-readonly SSHD_LABEL="org.forkcloser.sshd"
+readonly SSHD_LABEL="org.packcloser.sshd"
 refresh_sshd() {
   is_macos || return 0
   local pkg program

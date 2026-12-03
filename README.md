@@ -87,10 +87,10 @@ built in (`ssh`, `ssh-agent`, `ssh-add`, `ssh-keygen`, `ssh-keyscan`, `scp`, `sf
 [forkcloser/taciturn](https://github.com/forkcloser/taciturn), the ssh-agent for Secure
 Enclave keys the sessions sign and push through; both are skipped elsewhere. Renovate moves
 the pins here, and a tag ships them to every machine the next night. The ssh-agent
-launchd agent (`org.forkcloser.ssh_agent`) is part of the toolset: it runs the package by its
+launchd agent (`org.packcloser.ssh_agent`) is part of the toolset: it runs the package by its
 real path, so whenever the loaded agent is not the pinned package — none loaded, an older
 one, a hand-unpacked one — the script runs the package's `ssh-agent-install`, which installs
-and starts it. The server (`org.forkcloser.sshd`) is yours to turn on and off with
+and starts it. The server (`org.packcloser.sshd`) is yours to turn on and off with
 `sshd-install` and `sshd-uninstall`: the script only moves a loaded server onto the pinned
 package, and never starts or stops one. taciturn's agent (`org.forkcloser.taciturn`) is
 yours to install once, `taciturn install`, with the bot's key and its policy; the script only
