@@ -389,16 +389,28 @@ install_agent_root() {
     err "hermetic's root here is the sessions' own ($AGENT_HERMETIC; HERMETIC_ROOT_DIR=${HERMETIC_ROOT_DIR:-unset}) — run this from a shell whose root is the machine's"
     exit 1
   fi
-  # -f replaces a copy an earlier hand or run left; -n keeps ln from following
-  # an existing link (the spelling BSD and GNU ln share; BSD's -h is GNU's
-  # --help).
+  # A link already right is left alone; another is made beside its place and
+  # renamed into it. Sessions run while this script does, and a name that is
+  # replaced is one a session may find absent: `ln -sf` on the place removes
+  # the name, then makes it, and a rename over it is not without that moment
+  # on every system (macOS has shown it). When the name is bin/hermetic, the
+  # session has none of its tools, each of them a link to it ("go":
+  # executable file not found in $PATH). On the staged name, -f clears what
+  # an interrupted run left and -n keeps ln from following it (the spelling
+  # BSD and GNU ln share; BSD's -h is GNU's --help).
   for f in hermetic.yaml registry.yaml policy.yaml aqua-checksums.json; do
     [ -f "$machine_root/$f" ] || { err "$machine_root/$f is missing — run limen-install first"; exit 1; }
-    ln -sfn "$machine_root/$f" "$AGENT_HERMETIC/$f"
+    if [ ! -L "$AGENT_HERMETIC/$f" ] || [ "$(readlink "$AGENT_HERMETIC/$f")" != "$machine_root/$f" ]; then
+      ln -sfn "$machine_root/$f" "$AGENT_HERMETIC/.$f.new"
+      mv -f "$AGENT_HERMETIC/.$f.new" "$AGENT_HERMETIC/$f"
+    fi
     [ "$AGENT_HERMETIC/$f" -ef "$machine_root/$f" ] || { err "$AGENT_HERMETIC/$f is not the machine's $f"; exit 1; }
   done
   [ -x "$machine_root/bin/hermetic" ] || { err "$machine_root/bin/hermetic is missing — run limen-install first"; exit 1; }
-  ln -sfn "$machine_root/bin/hermetic" "$AGENT_HERMETIC/bin/hermetic"
+  if [ ! -L "$AGENT_HERMETIC/bin/hermetic" ] || [ "$(readlink "$AGENT_HERMETIC/bin/hermetic")" != "$machine_root/bin/hermetic" ]; then
+    ln -sfn "$machine_root/bin/hermetic" "$AGENT_HERMETIC/bin/.hermetic.new"
+    mv -f "$AGENT_HERMETIC/bin/.hermetic.new" "$AGENT_HERMETIC/bin/hermetic"
+  fi
   [ "$AGENT_HERMETIC/bin/hermetic" -ef "$machine_root/bin/hermetic" ] || { err "$AGENT_HERMETIC/bin/hermetic is not the machine's hermetic"; exit 1; }
   ok "sessions' tool root: $AGENT_ROOT (hermetic $("$MACHINE_HERMETIC" version) through $AGENT_HERMETIC/bin/hermetic, pins from $machine_root)"
 }

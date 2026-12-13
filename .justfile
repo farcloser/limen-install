@@ -1237,6 +1237,46 @@ agent-root:
     bash "$harness"
     linked
     echo "links: the sessions' pins and binary to the machine's"
+    # Sessions run while the script does: at no moment may a pin file, or the
+    # binary every tool of a session is a link to, be absent. A run that finds
+    # the links right replaces none: nothing under the root is newer than the
+    # marker once the script has run a hundred times, and nothing was absent
+    # while this loop looked.
+    : > "$scratch/marker"
+    (
+        runs=0
+        while [ "$runs" -lt 100 ]; do
+            bash "$harness"
+            runs=$((runs + 1))
+        done
+    ) &
+    writer=$!
+    gaps=0
+    while kill -0 "$writer" 2>/dev/null; do
+        if [ ! -x "$agent/hermetic/bin/hermetic" ] || [ ! -f "$agent/hermetic/hermetic.yaml" ]; then
+            gaps=$((gaps + 1))
+        fi
+    done
+    wait "$writer"
+    if [ "$gaps" -ne 0 ]; then
+        echo "agent-root: $gaps times, while the script ran, the sessions' root had no bin/hermetic or no hermetic.yaml" >&2
+        exit 1
+    fi
+    replaced=$(find "$agent/hermetic" -newer "$scratch/marker")
+    if [ -n "$replaced" ]; then
+        echo "agent-root: a run that found the links right wrote under the sessions' root:" >&2
+        printf '%s\n' "$replaced" >&2
+        exit 1
+    fi
+    linked
+    echo "untouched: the links already right, and never absent, while the script runs again"
+    # Links that name another place, as a machine root that moved leaves them.
+    for f in hermetic.yaml registry.yaml policy.yaml aqua-checksums.json bin/hermetic; do
+        ln -sfn "$scratch/elsewhere/$f" "$agent/hermetic/$f"
+    done
+    bash "$harness"
+    linked
+    echo "replaces: the links that name another place"
     # The nightly's write: a new file renamed over the old one.
     printf 'second\n' > "$machine/.staged" && mv -f "$machine/.staged" "$machine/hermetic.yaml"
     [ "$(cat "$agent/hermetic/hermetic.yaml")" = second ] || { echo "agent-root: the sessions' root did not follow the machine's new pins" >&2; exit 1; }
