@@ -136,7 +136,12 @@ readonly KEY_ALGO="${BOT_KEY%% *}"
 # The fork must know the key's algorithm: a build without it (the toolset's
 # v10.6.1, which the nightly pinned back) lists no such key from the agent and
 # verify would blame the agent for what the client dropped.
-if ! "$FORK_SSH" -Q key 2>/dev/null | grep -qxF "$KEY_ALGO"; then
+# The list is held, then searched: in a pipe, a grep -q that has its answer
+# exits with the list half written, ssh dies of SIGPIPE, and pipefail reports
+# that as the key's algorithm missing.
+KEY_ALGOS="$("$FORK_SSH" -Q key 2>/dev/null || true)"
+readonly KEY_ALGOS
+if ! grep -qxF "$KEY_ALGO" <<<"$KEY_ALGOS"; then
   err "$FORK_SSH does not support $KEY_ALGO keys (ssh -Q key) — run limen-install to converge the toolset on a build that does, then re-run"
   exit 1
 fi
@@ -741,9 +746,10 @@ PY
 
 verify() {
   [ -S "$AGENT_SOCKET" ] || { err "no agent socket at $AGENT_SOCKET — load the agent (taciturn install), or name another with --socket, and re-run"; exit 1; }
-  local blob
+  local blob served
   blob="$(printf '%s' "$BOT_KEY" | awk '{print $2}')"
-  if ! SSH_AUTH_SOCK="$AGENT_SOCKET" "$FORK_ADD" -L 2>/dev/null | grep -qF "$blob"; then
+  served="$(SSH_AUTH_SOCK="$AGENT_SOCKET" "$FORK_ADD" -L 2>/dev/null || true)"
+  if ! grep -qF "$blob" <<<"$served"; then
     err "the agent at $AGENT_SOCKET does not serve the key in $BOT_KEY_FILE — the agent lists a key only once its policy allows something: taciturn key create <name> -use locked -peers 'path=$FORK_GLOB/ssh,path=$FORK_GLOB/ssh-keygen'; taciturn key allow <name> --user git --host github.com --known-hosts $KNOWN_HOSTS; taciturn key sshsig <name> --namespace git; then re-run"
     exit 1
   fi
@@ -756,7 +762,7 @@ verify() {
   # GitHub's greeting is one line of that output, on the same stream as ssh's
   # own warnings, which come first (the IP address of the pinned host being
   # recorded, on a first connection): the line is read, not the output.
-  greeting="$(printf '%s\n' "$output" | grep -m1 '^Hi ' || true)"
+  greeting="$(grep -m1 '^Hi ' <<<"$output" || true)"
   case "$greeting" in
     "Hi $BOT_LOGIN!"*) ok "GitHub authenticates the key as $BOT_LOGIN" ;;
     Hi\ *) err "GitHub authenticates the key as a different account: ${greeting%%!*}! — register it on $BOT_LOGIN instead"; exit 1 ;;
@@ -766,7 +772,7 @@ verify() {
       # peers are the fork's clients by store path, and the store moves with the
       # root (an aqua root to hermetic's), so the entries name the old path. The
       # key's name is the comment taciturn prints with the public key.
-      if printf '%s\n' "$output" | grep -q 'agent refused operation'; then
+      if grep -q 'agent refused operation' <<<"$output"; then
         local key_name
         key_name="$(printf '%s' "$BOT_KEY" | awk '{print $3}')"
         err "the agent refused to sign with the key: its peers do not name the fork's clients under $FORK_GLOB (the store moved with the root?) — taciturn key peers ${key_name:-<name>} -add 'path=$FORK_GLOB/ssh' -add 'path=$FORK_GLOB/ssh-keygen', and the same under the sessions' root, 'path=$AGENT_FORK_GLOB/ssh' and 'path=$AGENT_FORK_GLOB/ssh-keygen'"
@@ -783,11 +789,11 @@ verify() {
   # no such pinning and its options file does the work.
   local session_output session_greeting
   session_output="$(HERMETIC_ROOT_DIR="$AGENT_HERMETIC" "${MACHINE_HERMETIC%/hermetic}/ssh" -o "IdentityAgent=\"$AGENT_SOCKET\"" -o IdentitiesOnly=no -o "PubkeyAcceptedAlgorithms=$KEY_ALGO" -o UserKnownHostsFile="$KNOWN_HOSTS" -o StrictHostKeyChecking=yes -o ControlMaster=no -o ControlPath=none -T git@github.com 2>&1 || true)"
-  session_greeting="$(printf '%s\n' "$session_output" | grep -m1 '^Hi ' || true)"
+  session_greeting="$(grep -m1 '^Hi ' <<<"$session_output" || true)"
   case "$session_greeting" in
     "Hi $BOT_LOGIN!"*) ok "GitHub authenticates the key as $BOT_LOGIN through the sessions' ssh" ;;
     *)
-      if printf '%s\n' "$session_output" | grep -q 'agent refused operation'; then
+      if grep -q 'agent refused operation' <<<"$session_output"; then
         local key_name
         key_name="$(printf '%s' "$BOT_KEY" | awk '{print $3}')"
         err "the agent refused the sessions' ssh: the key's peers do not name the fork's clients under the sessions' root — taciturn key peers ${key_name:-<name>} -add 'path=$AGENT_FORK_GLOB/ssh' -add 'path=$AGENT_FORK_GLOB/ssh-keygen', then re-run"
