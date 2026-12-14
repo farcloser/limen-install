@@ -256,7 +256,7 @@ smoke:
     installer
     test -s "$root/hermetic.yaml"
     # The pins are staged, then renamed into place: nothing of either is left.
-    if [ -e "$root/.pins" ] || find "$root" -maxdepth 1 \( -name '.*.yaml.*' -o -name '.*.json.*' \) | grep -q .; then
+    if [ -e "$root/.pins" ] || [ -n "$(find "$root" -maxdepth 1 \( -name '.*.yaml.*' -o -name '.*.json.*' \))" ]; then
         echo "limen-install: a staged pin file was left in $root" >&2
         exit 1
     fi
