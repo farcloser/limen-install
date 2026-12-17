@@ -324,11 +324,13 @@ smoke:
         says 0 'nightly job: none on this platform'
     fi
     grep -qF '/hermetic}/bin' "$home/.bashrc"
-    # The one PATH entry, and limen and gh through their links, from a
-    # directory with no project: the root is the binary's default under this
-    # HOME, and a root pin answers where no project's does.
+    # The one PATH entry, and limen, gh and its stack extension through
+    # their links, from a directory with no project: the root is the
+    # binary's default under this HOME, and a root pin answers where no
+    # project's does.
     (cd "$home" && env -i HOME="$home" PATH="$root/bin:/usr/bin:/bin:/usr/sbin:/sbin" limen version)
     (cd "$home" && env -i HOME="$home" PATH="$root/bin:/usr/bin:/bin:/usr/sbin:/sbin" gh --version > /dev/null)
+    (cd "$home" && env -i HOME="$home" PATH="$root/bin:/usr/bin:/bin:/usr/sbin:/sbin" gh-stack --version > /dev/null)
     if [ "$(uname -s)" = Darwin ]; then
         # The macOS toolset resolved by name: a pin that cannot be placed (a
         # registry not found, a file the tarball lacks) is an error line and
@@ -508,6 +510,7 @@ smoke:
     bad=0
     machine "$root/bin:/usr/bin:/bin" limen version || { echo "limen-install: limen does not run through its link in the root's bin" >&2; bad=1; }
     machine "$root/bin:/usr/bin:/bin" gh --version > /dev/null || { echo "limen-install: gh does not run through its link in the root's bin" >&2; bad=1; }
+    machine "$root/bin:/usr/bin:/bin" gh-stack --version > /dev/null || { echo "limen-install: gh-stack does not run through its link in the root's bin" >&2; bad=1; }
     machine "/usr/bin:/bin" bash -l -c 'limen version' || { echo "limen-install: limen is not on the PATH of a new git-bash after the run" >&2; bad=1; }
     # shellcheck disable=SC2016 # the new shell's own argument
     machine "/usr/bin:/bin" bash -l -c 'cd "$1" && command -v limen' new-shell "$PWD" || { echo "limen-install: limen is not on the PATH of a new git-bash once it is in $PWD" >&2; bad=1; }
@@ -1208,6 +1211,10 @@ agent-root:
     for f in hermetic.yaml registry.yaml policy.yaml aqua-checksums.json; do
         printf 'first %s\n' "$f" > "$machine/$f"
     done
+    # The toolset's pin of gh's stack extension, which the function asks for.
+    pin='  - name: github/gh-stack@v0.0.0'
+    printf '%s\n' "$pin" >> "$machine/hermetic.yaml"
+    extension="$agent/share/gh/extensions/gh-stack"
     # The machine's hermetic, as far as the function asks it: where its root
     # is, and its version.
     # shellcheck disable=SC2016 # the stand-in's own $1, expanded when it runs
@@ -1233,10 +1240,17 @@ agent-root:
                 exit 1
             fi
         done
+        # Where gh looks for the extension: a link to a directory, in it the
+        # machine's hermetic under the extension's name.
+        if [ ! -L "$extension" ] || [ ! "$extension/gh-stack" -ef "$machine/bin/hermetic" ]; then
+            echo "agent-root: $extension/gh-stack is not a link to the machine's hermetic" >&2
+            ls -l "${extension%/*}" "$extension/" >&2
+            exit 1
+        fi
     }
     bash "$harness"
     linked
-    echo "links: the sessions' pins and binary to the machine's"
+    echo "links: the sessions' pins, binary and gh-stack extension to the machine's"
     # Sessions run while the script does: at no moment may a pin file, or the
     # binary every tool of a session is a link to, be absent. A run that finds
     # the links right replaces none: nothing under the root is newer than the
@@ -1262,7 +1276,7 @@ agent-root:
         echo "agent-root: $gaps times, while the script ran, the sessions' root had no bin/hermetic or no hermetic.yaml" >&2
         exit 1
     fi
-    replaced=$(find "$agent/hermetic" -newer "$scratch/marker")
+    replaced=$(find "$agent/hermetic" "$agent/share" -newer "$scratch/marker")
     if [ -n "$replaced" ]; then
         echo "agent-root: a run that found the links right wrote under the sessions' root:" >&2
         printf '%s\n' "$replaced" >&2
@@ -1274,12 +1288,13 @@ agent-root:
     for f in hermetic.yaml registry.yaml policy.yaml aqua-checksums.json bin/hermetic; do
         ln -sfn "$scratch/elsewhere/$f" "$agent/hermetic/$f"
     done
+    ln -sfn "$scratch/elsewhere/hermetic" "$agent/share/gh-stack/gh-stack"
     bash "$harness"
     linked
     echo "replaces: the links that name another place"
     # The nightly's write: a new file renamed over the old one.
-    printf 'second\n' > "$machine/.staged" && mv -f "$machine/.staged" "$machine/hermetic.yaml"
-    [ "$(cat "$agent/hermetic/hermetic.yaml")" = second ] || { echo "agent-root: the sessions' root did not follow the machine's new pins" >&2; exit 1; }
+    printf 'second\n%s\n' "$pin" > "$machine/.staged" && mv -f "$machine/.staged" "$machine/hermetic.yaml"
+    [ "$(head -1 "$agent/hermetic/hermetic.yaml")" = second ] || { echo "agent-root: the sessions' root did not follow the machine's new pins" >&2; exit 1; }
     echo "follows: a pin file the machine's installer replaced"
     # A root an earlier version of the script filled with copies.
     for f in hermetic.yaml registry.yaml policy.yaml aqua-checksums.json; do
@@ -1295,9 +1310,33 @@ agent-root:
     fi
     grep -qF 'registry.yaml is missing' "$scratch/err" || { echo "agent-root: the refusal does not name the missing file:" >&2; cat "$scratch/err" >&2; exit 1; }
     echo "refuses: a machine root that lacks a pin file"
+    printf 'second\n' > "$machine/registry.yaml"
+    # An extension gh installed sits where the link goes: a directory of
+    # bytes no pin covers. It is named and left as it is.
+    rm "$extension" && mkdir "$extension" && printf 'installed by gh\n' > "$extension/gh-stack"
+    if bash "$harness" 2> "$scratch/err"; then
+        echo "agent-root: an extension gh installed was accepted in the link's place" >&2
+        exit 1
+    fi
+    grep -qF "$extension is not this script's link" "$scratch/err" || { echo "agent-root: the refusal does not name the extension:" >&2; cat "$scratch/err" >&2; exit 1; }
+    [ "$(cat "$extension/gh-stack")" = 'installed by gh' ] || { echo "agent-root: the extension gh installed did not survive the refusal" >&2; exit 1; }
+    rm "$extension/gh-stack" && rmdir "$extension"
+    echo "refuses: an extension gh installed where the link goes, left as it is"
+    # A toolset from before the pin: the link would name a tool no pin provides.
+    printf 'second\n' > "$machine/hermetic.yaml"
+    if bash "$harness" 2> "$scratch/err"; then
+        echo "agent-root: a toolset that does not pin gh-stack was accepted" >&2
+        exit 1
+    fi
+    grep -qF 'does not pin github/gh-stack' "$scratch/err" || { echo "agent-root: the refusal does not name the missing pin:" >&2; cat "$scratch/err" >&2; exit 1; }
+    if [ -e "$extension" ] || [ -L "$extension" ]; then
+        echo "agent-root: the extension was linked for a toolset that does not pin it" >&2
+        exit 1
+    fi
+    printf 'second\n%s\n' "$pin" > "$machine/hermetic.yaml"
+    echo "refuses: a toolset that does not pin gh-stack, nothing linked"
     # A session's own shell: the machine's hermetic answers the sessions' root.
     # Four real files there, as a root filled by copies has.
-    printf 'second\n' > "$machine/registry.yaml"
     for f in hermetic.yaml registry.yaml policy.yaml aqua-checksums.json; do
         rm "$agent/hermetic/$f" && printf 'the sessions own %s\n' "$f" > "$agent/hermetic/$f"
     done

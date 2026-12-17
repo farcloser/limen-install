@@ -80,7 +80,10 @@ step prints the two commands with the path filled in when it meets the refusal.
 
 The root's pins are the machine toolset: `limen`; `gh`, so that `limen github` and the
 update-App steps of `limen bootstrap` run from any directory (inside a project, the
-project's own `gh` pin answers instead); and on macOS/arm64
+project's own `gh` pin answers instead);
+[`gh-stack`](https://github.com/github/gh-stack), the `gh` extension a native stack is made
+with, attested like the rest and never installed by `gh` itself, which pins nothing by
+digest and re-signs the binary it fetches; and on macOS/arm64
 [packcloser/openssh](https://github.com/packcloser/openssh) — OpenSSH with security keys
 built in (`ssh`, `ssh-agent`, `ssh-add`, `ssh-keygen`, `ssh-keyscan`, `scp`, `sftp`,
 `ssh-agent-install`, `sshd-install`, `sshd-uninstall`) and
@@ -248,7 +251,11 @@ What it does (idempotent — re-run to converge):
   root's `bin/hermetic`, and it links nothing into a root that has none.
   Nothing per repository: a
   session approves a checkout's policy and installs its pins itself, into the
-  root. A session's `PATH` is left alone: the harness writes
+  root. `gh stack` is the toolset's `gh-stack` pin: `share/gh/extensions/gh-stack`,
+  where a session's `gh` looks (`XDG_DATA_HOME` is the root's `share`), links to a
+  directory whose `gh-stack` is a link to the sessions' hermetic, so the extension
+  is fetched and verified on first use like any pin, and `gh` never upgrades it.
+  A session's `PATH` is left alone: the harness writes
   its own process `PATH` into the shell snapshot as a literal, so no rc file can
   put the root first; the machine root's `bin` stays first, read-only to sessions,
   and its one binary dispatches into the sessions' root through

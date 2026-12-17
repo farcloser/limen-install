@@ -328,8 +328,9 @@ write_config() {  # $1=directory
   cat > "$1/hermetic.yaml" <<'YAML'
 ---
 # The toolset's pins: limen, the project scaffolder, gh, which limen's github
-# subcommands run, OpenSSH with security keys built in, and taciturn, the
-# Secure Enclave ssh-agent. hermetic's global config, read from its root.
+# subcommands run, gh-stack, the gh extension a native stack is made with,
+# OpenSSH with security keys built in, and taciturn, the Secure Enclave
+# ssh-agent. hermetic's global config, read from its root.
 # Written by limen-install; edits are overwritten on the next run.
 checksum:
   enabled: true
@@ -342,6 +343,8 @@ packages:
   - name: farcloser/limen@v0.34.0 # renovate: depName=farcloser/limen
     registry: farcloser
   - name: cli/cli@v2.107.0 # renovate: depName=cli/cli
+    registry: farcloser
+  - name: github/gh-stack@v0.3.0 # renovate: depName=github/gh-stack
     registry: farcloser
   - name: packcloser/openssh@v10.6.2.3 # renovate: depName=packcloser/openssh
     registry: farcloser
@@ -415,6 +418,27 @@ packages:
       algorithm: sha256
     github_artifact_attestations:
       signer_workflow: cli/cli/.github/workflows/deployment.yml
+    supported_envs:
+      - darwin
+      - linux
+      - windows
+  # gh-stack, GitHub's extension for stacked pull requests, which gh runs as
+  # `gh stack`. A pin here and not an extension gh installs: gh's installer
+  # pins nothing by digest and re-signs the binary it fetches on macOS, which
+  # then matches no attestation. The entry is the aqua registry's block for
+  # github/gh-stack: one raw binary a platform, named <os>-<arch>, attested
+  # by the repository's release workflow. The release ships no checksums
+  # file: the checksum recorded is the digest of the asset as fetched, and
+  # the attestation is what vouches for the bytes.
+  # limen-install-agent links it where a session's gh looks for extensions.
+  - type: github_release
+    repo_owner: github
+    repo_name: gh-stack
+    description: Stacked pull requests, a gh extension (github/gh-stack)
+    asset: "{{.OS}}-{{.Arch}}"
+    format: raw
+    github_artifact_attestations:
+      signer_workflow: github/gh-stack/.github/workflows/release.yml
     supported_envs:
       - darwin
       - linux
