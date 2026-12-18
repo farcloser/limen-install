@@ -157,6 +157,10 @@ readonly SETTINGS="$CLAUDE_HOME/settings.json"
 readonly AGENT_HERMETIC="$AGENT_ROOT/hermetic" AGENT_HOME="$AGENT_ROOT/home"
 readonly SESSION_SSH_CONFIG="$AGENT_ROOT/ssh_config"
 readonly AGENT_FORK_GLOB="$AGENT_HERMETIC/store/pkgs/github_release/github.com/packcloser/openssh/*/*/*/bin"
+readonly GOCACHE_LABEL="world.farcloser.limen-agent.gocache"
+readonly GOCACHE_TRIM="$CLAUDE_HOME/bin/gocache-trim"
+readonly GOCACHE_PLIST="$HOME/Library/LaunchAgents/$GOCACHE_LABEL.plist" GOCACHE_LOG="$HOME/Library/Logs/limen-agent-gocache.log"
+readonly GOCACHE_MAX_GIB=40 GOCACHE_KEEP_HOURS=2
 
 # A file written whole beside its place and renamed into it, with its mode:
 # sessions read these files and run these scripts while this runs, and one
@@ -418,6 +422,194 @@ install_agent_root() {
   fi
   [ "$AGENT_HERMETIC/bin/hermetic" -ef "$machine_root/bin/hermetic" ] || { err "$AGENT_HERMETIC/bin/hermetic is not the machine's hermetic"; exit 1; }
   ok "sessions' tool root: $AGENT_ROOT (hermetic $("$MACHINE_HERMETIC" version) through $AGENT_HERMETIC/bin/hermetic, pins from $machine_root)"
+}
+
+# The bound on the sessions' Go build cache. Go trims its cache by age and
+# never by size: an entry goes five days after its last use, and each commit a
+# session gates leaves a build of its own, so the cache holds five days of
+# every session's work whatever is left of the disk. A launchd agent runs the
+# trimmer every hour: over GOCACHE_MAX_GIB, entries go least recently used
+# first, and none used in the last GOCACHE_KEEP_HOURS, since a go command
+# reads an entry by its path long after it looked it up and one removed in
+# between fails that build. The bound is therefore soft: what was used in
+# those hours stays, whatever its size.
+# The trimmer runs outside the sandbox on a directory every session writes,
+# so it lives in $CLAUDE_HOME/bin with farclauder, where none can write, and
+# it reaches every name from a directory it holds open, following no link: a
+# session that plants one in the cache gets nothing removed elsewhere.
+install_gocache_bound() {
+  mkdir -p "$CLAUDE_HOME/bin" "${GOCACHE_PLIST%/*}" "${GOCACHE_LOG%/*}"
+  put 0755 "$GOCACHE_TRIM" <<'PY'
+#!/usr/bin/python3 -I
+"""Bounds a Go build cache by size.
+
+usage: gocache-trim <cache> <max bytes> <keep seconds>
+
+Over <max bytes>, removes the cache's entries least recently used first until
+it is under, and never one used in the last <keep seconds>. Says what it did
+on one line, and nothing when the cache is under the bound. Standard output
+is the job's log: when it is a file over a mebibyte, that file is emptied
+first, whatever the run then finds. Installed by limen-install-agent; launchd
+runs it, outside the sandbox.
+"""
+import os
+import re
+import stat
+import sys
+import time
+
+SUBDIR = re.compile(r"[0-9a-f]{2}")
+ENTRY = re.compile(r"[0-9a-f]{64}-[ad]")
+# Go marks an entry used at most once an hour (mtimeInterval, cmd/go's
+# internal/cache): its time is up to that much older than its last use.
+MARK = 3600
+DIRECTORY = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+
+
+def blocks(fd, name, info):
+    """Bytes on disk of one entry: a file, or the directory of a cached executable."""
+    total = info.st_blocks * 512
+    if stat.S_ISDIR(info.st_mode):
+        inner = os.open(name, DIRECTORY, dir_fd=fd)
+        try:
+            with os.scandir(inner) as held:
+                total += sum(e.stat(follow_symlinks=False).st_blocks * 512 for e in held)
+        finally:
+            os.close(inner)
+    return total
+
+
+def scan(root, cutoff):
+    """The size of the cache, and its entries last used before cutoff."""
+    total, old = 0, []
+    for sub in os.listdir(root):
+        if not SUBDIR.fullmatch(sub):
+            continue
+        try:
+            fd = os.open(sub, DIRECTORY, dir_fd=root)
+        except OSError:
+            continue
+        try:
+            with os.scandir(fd) as held:
+                for entry in held:
+                    if not ENTRY.fullmatch(entry.name):
+                        continue
+                    # An entry a go command removes or rewrites meanwhile is not counted.
+                    try:
+                        info = entry.stat(follow_symlinks=False)
+                        used = blocks(fd, entry.name, info)
+                    except OSError:
+                        continue
+                    total += used
+                    if info.st_mtime < cutoff:
+                        old.append((info.st_mtime, used, sub, entry.name))
+        finally:
+            os.close(fd)
+    return total, old
+
+
+def remove(root, sub, name, cutoff):
+    """Removes one entry, unless it was used since the scan; says whether it went."""
+    try:
+        fd = os.open(sub, DIRECTORY, dir_fd=root)
+    except OSError:
+        return False
+    try:
+        info = os.stat(name, dir_fd=fd, follow_symlinks=False)
+        if info.st_mtime >= cutoff:
+            return False
+        if stat.S_ISDIR(info.st_mode):
+            inner = os.open(name, DIRECTORY, dir_fd=fd)
+            try:
+                for held in os.listdir(inner):
+                    os.unlink(held, dir_fd=inner)
+            finally:
+                os.close(inner)
+            os.rmdir(name, dir_fd=fd)
+        else:
+            # The name: a link a session planted under it goes, what it names stays.
+            os.unlink(name, dir_fd=fd)
+    except OSError:
+        return False
+    finally:
+        os.close(fd)
+    return True
+
+
+def gib(size):
+    return f"{size / (1 << 30):.2f} GiB"
+
+
+def main():
+    if len(sys.argv) != 4:
+        sys.exit("usage: gocache-trim <cache> <max bytes> <keep seconds>")
+    cache, limit, keep = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
+    # The log is launchd's open file: over a mebibyte it is emptied where it
+    # is and starts again, never replaced.
+    out = os.fstat(1)
+    if stat.S_ISREG(out.st_mode) and out.st_size > 1 << 20:
+        os.ftruncate(1, 0)
+        os.lseek(1, 0, os.SEEK_SET)
+    cutoff = time.time() - keep - MARK
+    try:
+        root = os.open(cache, DIRECTORY)
+    except OSError as e:
+        sys.exit(f"gocache-trim: {cache}: {e.strerror}")
+    total, old = scan(root, cutoff)
+    if total <= limit:
+        return
+    before, gone = total, 0
+    for _, used, sub, name in sorted(old):
+        if total <= limit:
+            break
+        if remove(root, sub, name, cutoff):
+            total -= used
+            gone += 1
+    left = "" if total <= limit else f", all of it used in the last {keep + MARK} seconds"
+    print(f"{time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())} {cache}: {gib(before)}, over the bound of {gib(limit)}; "
+          f"removed the {gone} entries least recently used; {gib(total)} left{left}")
+
+
+if __name__ == "__main__":
+    main()
+PY
+  # Written by plistlib, which escapes what a path may hold; held, then
+  # compared: a plist that did not change is not reloaded.
+  local plist changed=1 domain
+  plist="$(python3 -I - "$GOCACHE_LABEL" "$GOCACHE_TRIM" "$AGENT_ROOT/go-build" "$((GOCACHE_MAX_GIB * 1024 * 1024 * 1024))" "$((GOCACHE_KEEP_HOURS * 3600))" "$GOCACHE_LOG" <<'PY'
+import plistlib, sys
+label, trim, cache, limit, keep, log = sys.argv[1:]
+sys.stdout.write(plistlib.dumps({
+    "Label": label,
+    "ProgramArguments": ["/usr/bin/python3", "-I", trim, cache, limit, keep],
+    "StartInterval": 3600,
+    "RunAtLoad": True,
+    "ProcessType": "Background",
+    "LowPriorityIO": True,
+    "StandardOutPath": log,
+    "StandardErrorPath": log,
+}).decode())
+PY
+  )"
+  if [ -f "$GOCACHE_PLIST" ] && [ "$plist" = "$(cat "$GOCACHE_PLIST")" ]; then
+    changed=0
+  else
+    printf '%s\n' "$plist" | put 0644 "$GOCACHE_PLIST"
+  fi
+  domain="gui/$(id -u)"
+  if [ "${LIMEN_INSTALL_NO_LAUNCHD:-}" = 1 ]; then
+    log "Go build cache bound: LIMEN_INSTALL_NO_LAUNCHD is set; the plist is written and not loaded"
+  elif [ "$changed" = 1 ] || ! launchctl print "$domain/$GOCACHE_LABEL" >/dev/null 2>&1; then
+    launchctl bootout "$domain/$GOCACHE_LABEL" 2>/dev/null || true
+    # A shell without the GUI domain (ssh) cannot load a user agent.
+    if ! launchctl bootstrap "$domain" "$GOCACHE_PLIST"; then
+      err "Go build cache bound not loaded: launchctl bootstrap $domain failed — from a logged-in terminal, run this again"
+      exit 1
+    fi
+    ok "Go build cache bound loaded: $GOCACHE_LABEL, every hour, $AGENT_ROOT/go-build held to $GOCACHE_MAX_GIB GiB (log $GOCACHE_LOG)"
+  else
+    ok "Go build cache bound: $GOCACHE_LABEL loaded, unchanged"
+  fi
 }
 
 # The sessions' git configuration: one file under the Claude Code home, which a
@@ -811,6 +1003,7 @@ install_session_ssh_config
 install_agent_root
 merge_settings
 if [ "$VERIFY" = 1 ]; then verify; fi
+install_gocache_bound
 ok "done — restart Claude Code sessions to pick up the settings"
 log "remaining, on GitHub: invite $BOT_LOGIN as an outside collaborator (write) on each repository it may push to"
 log "remaining, per repository: add the bot to .lint-signers so \`just lint\` verifies its signatures:"

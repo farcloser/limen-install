@@ -4,7 +4,7 @@ import '.limen/just/main.just'
 
 lint: do::lint::default
 fix: do::fix::default
-test: installer-checksum checksum-steps smoke git-plan pin-write failure-paths agent-put farclauder merge-settings agent-root
+test: installer-checksum checksum-steps smoke git-plan pin-write failure-paths agent-put farclauder merge-settings agent-root gocache-bound
 
 # --- added by limen fix: the recipe the security workflow runs ---
 security: do::security::default
@@ -1319,3 +1319,186 @@ agent-root:
 [windows]
 agent-root:
     @echo "agent-root: unix only, as the bash harness it runs limen-install-agent's function in"
+
+# The bound on the sessions' Go build cache, as limen-install-agent installs
+# it. The trimmer, lifted from the script, against throwaway caches whose
+# entries are given the time of their last use: it must remove the least
+# recently used first and stop under the bound, keep what was used in the
+# hours it is told to keep plus the hour Go's own marking lags by, and remove
+# nothing that is not an entry or that a link names. Then
+# install_gocache_bound in a harness, as agent-root lifts its own function,
+# in a HOME whose name needs escaping in a plist. LIMEN_INSTALL_NO_LAUNCHD
+# keeps the job out of the machine's launchd domain, where its label is the
+# real one's; a runner has none, so there launchd loads it and runs it.
+[unix]
+gocache-bound:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    scratch=$(mktemp -d "${TMPDIR:-/tmp}/gocache-bound.XXXXXX")
+    label=$(sed -n 's/^readonly GOCACHE_LABEL="\(.*\)"$/\1/p' limen-install-agent)
+    [ -n "$label" ] || { echo "gocache-bound: \`readonly GOCACHE_LABEL=\` not found in limen-install-agent" >&2; exit 1; }
+    # shellcheck disable=SC2154 # code is the trap's own
+    trap 'code=$?; [ -z "${GITHUB_ACTIONS:-}" ] || launchctl bootout "gui/$(id -u)/$label" 2> /dev/null || true; rm -rf "$scratch"; exit "$code"' EXIT
+    scratch=$(cd -P "$scratch" && pwd -P)
+    trim="$scratch/gocache-trim"
+    sed -n "/^  put 0755 \"\$GOCACHE_TRIM\" <<'PY'$/,/^PY$/p" limen-install-agent | sed '1d;$d' > "$trim"
+    [ -s "$trim" ] || { echo "gocache-bound: the trimmer was not found in limen-install-agent" >&2; exit 1; }
+    kib=$((64 * 1024))
+    # entry <cache> <number> <a|d|x> <hours since its last use>: 64 KiB on
+    # disk, under the name Go gives an entry (x: an executable's directory).
+    entry() {
+        python3 -I - "$kib" "$@" <<'PY'
+    import os, sys, time
+    size, cache, number, kind, hours = int(sys.argv[1]), sys.argv[2], int(sys.argv[3]), sys.argv[4], float(sys.argv[5])
+    name = "%02x" % number * 32 + ("-d" if kind == "x" else "-" + kind)
+    path = os.path.join(cache, name[:2], name)
+    os.makedirs(path if kind == "x" else os.path.dirname(path), exist_ok=True)
+    with open(os.path.join(path, "a program") if kind == "x" else path, "wb") as f:
+        f.write(os.urandom(size))
+    used = time.time() - hours * 3600
+    os.utime(path, (used, used))
+    PY
+    }
+    left() { # left <cache>: the numbers of the entries still there, in order
+        find "$1" -mindepth 2 -maxdepth 2 -name '*-[ad]' | sed 's|.*/\(..\)[0-9a-f]*-.$|\1|' | sort | tr '\n' ' ' | sed 's/ $//'
+    }
+    run() { python3 -I "$trim" "$@"; }
+
+    c="$scratch/under" && mkdir "$c"
+    for n in 1 2 3; do entry "$c" "$n" a 100; done
+    said=$(run "$c" $((4 * kib)) 7200)
+    [ "$(left "$c")" = '01 02 03' ] && [ -z "$said" ] || { echo "gocache-bound: a cache under its bound: left $(left "$c"), said \`$said\`" >&2; exit 1; }
+    echo "leaves: a cache under its bound, and says nothing"
+
+    c="$scratch/over" && mkdir "$c"
+    # The order of their last use is not the order of their names.
+    hours=(0 30 60 10 50 20 40)
+    for n in 1 2 3 4 5 6; do entry "$c" "$n" "$([ $((n % 2)) = 0 ] && echo a || echo d)" "${hours[$n]}"; done
+    said=$(run "$c" $((3 * kib + kib / 2)) 7200)
+    [ "$(left "$c")" = '01 03 05' ] || { echo "gocache-bound: six entries over a bound that holds three: left $(left "$c")" >&2; exit 1; }
+    case "$said" in
+        *"$c: 0.00 GiB, over the bound of 0.00 GiB; removed the 3 entries least recently used; 0.00 GiB left") ;;
+        *) echo "gocache-bound: what the trimmer said of it: \`$said\`" >&2; exit 1 ;;
+    esac
+    echo "removes: the least recently used first, and stops under the bound"
+
+    c="$scratch/kept" && mkdir "$c"
+    entry "$c" 1 d 60
+    entry "$c" 2 d 3.5
+    entry "$c" 3 d 2.5
+    entry "$c" 4 a 1
+    entry "$c" 5 d 0
+    said=$(run "$c" "$kib" 7200)
+    [ "$(left "$c")" = '03 04 05' ] || { echo "gocache-bound: a cache over its bound with entries used in the last three hours: left $(left "$c")" >&2; exit 1; }
+    case "$said" in
+        *"removed the 2 entries least recently used; 0.00 GiB left, all of it used in the last 10800 seconds") ;;
+        *) echo "gocache-bound: what the trimmer said of it: \`$said\`" >&2; exit 1 ;;
+    esac
+    echo "keeps: what was used in the hours to keep and the hour Go's marking lags by, over the bound as it is"
+
+    c="$scratch/others" && mkdir -p "$c/fuzz/corpus" "$c/zz" "$c/abc" "$scratch/elsewhere/09"
+    entry "$c" 1 x 100
+    entry "$c" 2 a 100
+    entry "$scratch/elsewhere" 9 a 100
+    name9=$(printf '09%.0s' $(seq 32))
+    for stray in README trim.txt fuzz/corpus/seed 02/a-file "02/${name9}-x" "zz/${name9}-a" "abc/${name9}-a"; do
+        printf 'kept\n' > "$c/$stray"
+    done
+    ln -s "$scratch/elsewhere/09" "$c/09"
+    mkdir "$c/08" && ln -s "$scratch/elsewhere/09/${name9}-a" "$c/08/$(printf '08%.0s' $(seq 32))-a"
+    mkdir "$c/07" && ln -s "$scratch/elsewhere/09" "$c/07/$(printf '07%.0s' $(seq 32))-d"
+    python3 -I -c 'import os, sys, time; then = time.time() - 360000; [os.utime(os.path.join(d, f), (then, then), follow_symlinks=False) for d, ds, fs in os.walk(sys.argv[1]) for f in ds + fs]' "$c"
+    find "$c" -mindepth 1 | sort > "$scratch/before"
+    run "$c" 0 7200 > /dev/null
+    find "$c" -mindepth 1 | sort > "$scratch/after"
+    gone=$(comm -23 "$scratch/before" "$scratch/after" | sed "s|^$c/||" | tr '\n' ' ')
+    name1=$(printf '01%.0s' $(seq 32)) name2=$(printf '02%.0s' $(seq 32)) name7=$(printf '07%.0s' $(seq 32)) name8=$(printf '08%.0s' $(seq 32))
+    [ "$gone" = "01/${name1}-d 01/${name1}-d/a program 02/${name2}-a 07/${name7}-d 08/${name8}-a " ] || { echo "gocache-bound: with a bound of nothing, what went: $gone" >&2; exit 1; }
+    [ -f "$scratch/elsewhere/09/${name9}-a" ] || { echo "gocache-bound: an entry outside the cache, which a link in it names, was removed" >&2; exit 1; }
+    echo "removes: an executable's directory whole and a link under an entry's name, and nothing that is not an entry or that a link names"
+
+    ln -s "$scratch/kept" "$scratch/a link"
+    for cache in "$scratch/a link" "$scratch/none"; do
+        if run "$cache" 0 0 2> "$scratch/err"; then
+            echo "gocache-bound: the trimmer ran on $cache" >&2
+            exit 1
+        fi
+        grep -qF "gocache-trim: $cache: " "$scratch/err" || { echo "gocache-bound: the refusal does not name $cache:" >&2; cat "$scratch/err" >&2; exit 1; }
+    done
+    [ "$(left "$scratch/kept")" = '03 04 05' ] || { echo "gocache-bound: a cache named through a link was trimmed" >&2; exit 1; }
+    echo "refuses: a cache that is a link, and one that is not there"
+
+    c="$scratch/logged" && mkdir "$c"
+    entry "$c" 1 a 100
+    head -c 1048577 /dev/zero > "$scratch/log"
+    run "$c" 0 7200 >> "$scratch/log"
+    [ "$(wc -l < "$scratch/log" | tr -d ' ')" = 1 ] && [ "$(wc -c < "$scratch/log" | tr -d ' ')" -lt 1024 ] || { echo "gocache-bound: a log over a mebibyte did not start again: $(wc -c < "$scratch/log") bytes" >&2; exit 1; }
+    echo "starts again: a log over a mebibyte, with the run's own line"
+
+    home="$scratch/a home & <more>"
+    agent="$home/.local/share/limen-agent"
+    harness="$scratch/harness"
+    mkdir -p "$home"
+    {
+        printf 'set -euo pipefail\n'
+        sed -n '/^PATH="\/usr\/bin:/p' limen-install-agent
+        printf 'log() { printf "%%s\\n" "$*"; }\nok() { printf "%%s\\n" "$*"; }\nerr() { printf "%%s\\n" "$*" >&2; }\nunset CLAUDE_CONFIG_DIR\nHOME=%q\nAGENT_ROOT=%q\n' "$home" "$agent"
+        awk '/^readonly CLAUDE_HOME=/{block=1} block && !/^readonly /{exit} block' limen-install-agent
+        sed -n '/^put() {/,/^}$/p' limen-install-agent
+        sed -n '/^install_gocache_bound() {$/,/^}$/p' limen-install-agent
+        printf 'install_gocache_bound\n'
+    } > "$harness"
+    for line in 'PATH="/usr/bin:' 'readonly GOCACHE_PLIST=' 'put() {' 'install_gocache_bound() {'; do
+        grep -qF -- "$line" "$harness" || { echo "gocache-bound: \`$line\` not found in limen-install-agent" >&2; exit 1; }
+    done
+    plist="$home/Library/LaunchAgents/$label.plist"
+    LIMEN_INSTALL_NO_LAUNCHD=1 bash "$harness" > /dev/null
+    cmp -s "$trim" "$home/.claude/bin/gocache-trim" && [ -x "$home/.claude/bin/gocache-trim" ] || { echo "gocache-bound: the trimmer installed is not the script's, or does not run" >&2; exit 1; }
+    python3 -I - "$plist" "$label" "$home" <<'PY'
+    import plistlib, sys
+    path, label, home = sys.argv[1:]
+    with open(path, "rb") as f:
+        job = plistlib.load(f)
+    log = home + "/Library/Logs/limen-agent-gocache.log"
+    want = {
+        "Label": label,
+        "ProgramArguments": ["/usr/bin/python3", "-I", home + "/.claude/bin/gocache-trim",
+                             home + "/.local/share/limen-agent/go-build", str(40 << 30), "7200"],
+        "StartInterval": 3600,
+        "RunAtLoad": True,
+        "ProcessType": "Background",
+        "LowPriorityIO": True,
+        "StandardOutPath": log,
+        "StandardErrorPath": log,
+    }
+    if job != want:
+        sys.exit(f"gocache-bound: the launchd job reads {job}")
+    PY
+    if command -v plutil > /dev/null 2>&1; then plutil -lint "$plist" > /dev/null; fi
+    echo "writes: the trimmer, and a job that runs it every hour on the sessions' cache, a hard path whole"
+    : > "$scratch/marker"
+    sleep 1
+    LIMEN_INSTALL_NO_LAUNCHD=1 bash "$harness" > /dev/null
+    [ -z "$(find "$plist" -newer "$scratch/marker")" ] || { echo "gocache-bound: a run that found the job's plist right wrote it again" >&2; exit 1; }
+    echo "untouched: a plist already right"
+    if [ -n "${GITHUB_ACTIONS:-}" ] && [ "$(uname -s)" = Darwin ]; then
+        # The sessions' root is not there: launchd running the trimmer on it is
+        # the trimmer's refusal in the job's log.
+        said=$(bash "$harness")
+        grep -qF "Go build cache bound loaded: $label" <<< "$said" || { echo "gocache-bound: the run did not load the job" >&2; exit 1; }
+        launchctl print "gui/$(id -u)/$label" > /dev/null
+        waited=0
+        until grep -qF "gocache-trim: $agent/go-build: " "$home/Library/Logs/limen-agent-gocache.log" 2> /dev/null; do
+            [ "$waited" -lt 120 ] || { echo "gocache-bound: two minutes after launchd loaded the job, its log has no line from the trimmer" >&2; exit 1; }
+            sleep 1
+            waited=$((waited + 1))
+        done
+        said=$(bash "$harness")
+        grep -qF "$label loaded, unchanged" <<< "$said" || { echo "gocache-bound: a second run did not find the job loaded" >&2; exit 1; }
+        launchctl bootout "gui/$(id -u)/$label"
+        echo "loads: the job on the runner, where launchd ran the trimmer, and booted out"
+    fi
+
+[windows]
+gocache-bound:
+    @echo "gocache-bound: macOS only, as limen-install-agent, which installs it"
