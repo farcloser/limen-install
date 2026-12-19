@@ -277,6 +277,25 @@ What it does (idempotent — re-run to converge):
   itself); its file is left for the human.
 - **Verification**: the agent serves the key, and GitHub authenticates it as
   the bot.
+- **The bound on the sessions' Go build cache**: a launchd agent,
+  `world.farcloser.limen-agent.gocache`, that runs `~/.claude/bin/gocache-trim`
+  every hour and when it is loaded. Go trims its build cache by age and never
+  by size: an entry goes five days after its last use, and each commit a
+  session gates leaves a build of its own, so the cache holds five days of
+  every session's work whatever is left of the disk. Over 40 GiB, the trimmer
+  removes entries least recently used first until the cache is under, and
+  never one used in the last two hours (three by the entry's own time, which
+  Go moves at most once an hour): a go command reads an entry by its path
+  after it has looked it up, and one removed in between fails that build. The
+  bound is soft for that reason: what was used in those hours stays whatever
+  its size. Only entries go, by the names Go gives them; the fuzzing corpus
+  kept in the same directory stays. The trimmer runs outside the sandbox on a
+  directory every session writes, so it lives where no session writes and
+  follows no link inside the cache. A run that removed something says so on
+  one line of `~/Library/Logs/limen-agent-gocache.log`, which starts again over
+  a mebibyte; a run that found the cache under the bound says nothing. The job
+  is reloaded when its plist changes; `LIMEN_INSTALL_NO_LAUNCHD=1` writes the
+  plist and loads nothing.
 
 Inside a session, plain `git` is the interface. The sandbox exports a
 `GIT_SSH_COMMAND` into every command, naming a bare `ssh`, and it outranks
