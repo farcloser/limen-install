@@ -417,6 +417,30 @@ install_agent_root() {
     mv -f "$AGENT_HERMETIC/bin/.hermetic.new" "$AGENT_HERMETIC/bin/hermetic"
   fi
   [ "$AGENT_HERMETIC/bin/hermetic" -ef "$machine_root/bin/hermetic" ] || { err "$AGENT_HERMETIC/bin/hermetic is not the machine's hermetic"; exit 1; }
+  # gh's stack extension, which the agreement makes a stack with: the
+  # toolset's pin, so a session runs the release's own bytes, attested, at
+  # the version Renovate moves, fetched on first use like any pin. gh looks
+  # for an extension at XDG_DATA_HOME/gh/extensions/gh-<name>/gh-<name>
+  # (XDG_DATA_HOME is this root's share, in the settings) and takes a link to
+  # a directory there for a local extension, one it never upgrades itself.
+  # The program in that directory is a link to the sessions' hermetic under
+  # the tool's name, as each link in its bin is, staged and renamed like the
+  # links above. The directory's link is made once and never replaced: what
+  # else sits at its name is an extension gh installed, bytes no pin covers.
+  grep -q '^  - name: github/gh-stack@' "$machine_root/hermetic.yaml" || { err "$machine_root/hermetic.yaml does not pin github/gh-stack — run limen-install first"; exit 1; }
+  local ext="$AGENT_ROOT/share/gh/extensions/gh-stack" ext_dir="$AGENT_ROOT/share/gh-stack"
+  mkdir -p "$ext_dir" "${ext%/*}"
+  if [ ! -L "$ext_dir/gh-stack" ] || [ "$(readlink "$ext_dir/gh-stack")" != "$AGENT_HERMETIC/bin/hermetic" ]; then
+    ln -sfn "$AGENT_HERMETIC/bin/hermetic" "$ext_dir/.gh-stack.new"
+    mv -f "$ext_dir/.gh-stack.new" "$ext_dir/gh-stack"
+  fi
+  if [ ! -e "$ext" ] && [ ! -L "$ext" ]; then
+    ln -s "$ext_dir" "$ext"
+  elif [ ! -L "$ext" ] || [ "$(readlink "$ext")" != "$ext_dir" ]; then
+    err "$ext is not this script's link to $ext_dir — remove it, then re-run"
+    exit 1
+  fi
+  [ "$ext/gh-stack" -ef "$machine_root/bin/hermetic" ] || { err "$ext/gh-stack is not the machine's hermetic"; exit 1; }
   ok "sessions' tool root: $AGENT_ROOT (hermetic $("$MACHINE_HERMETIC" version) through $AGENT_HERMETIC/bin/hermetic, pins from $machine_root)"
 }
 
@@ -530,8 +554,8 @@ env.update({
     # cosign reads TUF_ROOT for its trusted-root cache (slsa-verifier reads HOME
     # only, which the env prefix on the aqua recipes covers).
     "TUF_ROOT": root + "/sigstore",
-    # gh keeps its extensions under XDG_DATA_HOME/gh; the sessions install the
-    # gh-stack extension there, into their own root, and verify its attestation.
+    # gh keeps its extensions under XDG_DATA_HOME/gh: the root's share, where
+    # install_agent_root links gh-stack, the toolset's pin.
     "XDG_DATA_HOME": root + "/share",
     # No background traffic from the CLI. Set here, in the one fixed-order
     # block, and not after it: a key written outside the block lands at the
