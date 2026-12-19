@@ -1,0 +1,14 @@
+description: "One script to make a machine ready for development: hermetic and the toolset it installs (limen, gh), pinned and verified, on macOS, Linux and Windows"
+topics:
+  - bash
+  - bootstrap
+  - dev-environment
+  - developer-tools
+  - hermetic
+  - linux
+  - machine-setup
+  - macos
+  - powershell
+  - supply-chain-security
+  - toolchain
+  - windows
