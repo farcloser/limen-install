@@ -342,7 +342,7 @@ registries:
 packages:
   - name: farcloser/limen@v0.37.0 # renovate: depName=farcloser/limen
     registry: farcloser
-  - name: cli/cli@v2.107.0 # renovate: depName=cli/cli
+  - name: cli/cli@v2.108.0 # renovate: depName=cli/cli
     registry: farcloser
   - name: github/gh-stack@v0.3.0 # renovate: depName=github/gh-stack
     registry: farcloser
