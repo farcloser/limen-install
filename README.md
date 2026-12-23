@@ -205,7 +205,17 @@ What it does (idempotent — re-run to converge):
   exclusion matches the call's text and names the absolute path, so a session
   runs `/Users/apostasie/.claude/bin/farclauder worktree remove <path>` as the
   whole command: the `~` form, a wrapper, a chain or a redirect stays
-  sandboxed.
+  sandboxed. `farclauder utm push <vm> <local file> <guest path>` and
+  `farclauder utm pull <vm> <guest path> <local file>` copy one file into a
+  UTM guest and out of it: `utmctl file push` reads its standard input and
+  `utmctl file pull` writes its standard output, and the redirect a session
+  would write takes the call out of `utmctl`'s own exclusion. The local file
+  is a file of `/private/tmp/claude-<uid>/farclauder-utm` (`farclauder-utm`
+  in a session's `$TMPDIR`), a directory the session makes, and of no other:
+  the temporary directory itself holds paths the sandbox keeps from a
+  session. The file is opened once, by a call that follows no link: a push
+  reads a regular file whose only name is that one, and a pull creates its
+  file, never writing over a name that exists.
 - **Pinned host keys**: `~/.claude/known_hosts`, GitHub's keys from its
   published list — the sandbox is denied `~/.ssh`, and there is no
   trust-on-first-use.

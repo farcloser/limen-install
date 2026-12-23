@@ -287,7 +287,10 @@ SH
 # nothing a session planted. It runs no git: unsandboxed git would read a
 # config or hooks a session can write in another clone, and run them outside
 # the sandbox. `bash -p` ignores BASH_ENV and exported functions from the
-# session's environment, and every tool is called by absolute path.
+# session's environment, and every tool is called by absolute path. It also
+# carries the two calls of utmctl that need a redirect (a file pushed to a
+# guest, a file pulled from it), which a session cannot make itself: the
+# exclusion of utmctl matches a call's text, and a redirect is not in it.
 install_farclauder() {
   mkdir -p "$CLAUDE_HOME/bin"
   put 0755 "$FARCLAUDER" <<'SH'
@@ -299,6 +302,15 @@ install_farclauder() {
 #   commondir and the worktree's .claude entries are protected paths. Whether
 #   the worktree holds work in progress is the caller's to check first; a
 #   locked worktree is refused, as git refuses it.
+# farclauder utm push <vm> <local file> <guest path>
+# farclauder utm pull <vm> <guest path> <local file>
+#   Copies one file into a UTM guest, or out of it, whole and as it is.
+#   utmctl reads the file to push on its standard input and writes the one
+#   it pulls on its standard output, and a redirect in a session's command
+#   keeps the call inside the sandbox, where utmctl cannot reach UTM. The
+#   local file is a file of /private/tmp/claude-<uid>/farclauder-utm, which
+#   the session makes, and of no other directory. A pull never writes over
+#   a file.
 # Installed by limen-install-agent; runs outside the sandbox.
 set -euo pipefail
 PATH=/usr/bin:/bin
@@ -344,9 +356,109 @@ worktree_remove() {
   printf 'removed %s\n' "$repo/.git/worktrees/$name"
 }
 
+readonly UTMCTL=/Applications/UTM.app/Contents/MacOS/utmctl
+
+# utm_guest <vm> <guest path>: neither is empty, nor read by utmctl as an
+# option.
+utm_guest() {
+  case "$1" in "" | -*) die "$1: not a virtual machine's name" ;; esac
+  case "$2" in "" | -*) die "$2: not a path in the guest" ;; esac
+}
+
+# utm_local <local file>: enters the transfer directory and leaves the
+# file's bare name in the caller's `name`; the file is then opened by that
+# name from there. The directory is one of its own, not the sessions'
+# temporary directory: that one holds paths the sandbox keeps from a session.
+utm_local() {
+  local path=$1 dir
+  case "$path" in /*) ;; *) die "$path: not an absolute path" ;; esac
+  name=${path##*/}
+  case "$name" in "" | . | ..) die "$path: not a file's path" ;; esac
+  dir=/private/tmp/claude-$(/usr/bin/id -u)/farclauder-utm
+  cd -P -- "${path%/*}" 2>/dev/null || die "$path: no such directory"
+  # /bin/pwd asks where the process stands. The builtin answers from the path
+  # the shell remembers, which a directory renamed under it no longer is.
+  [ "$(/bin/pwd -P)" = "$dir" ] || die "$path: not a file of $dir"
+}
+
+# utm_file read|write <name> <path as given>: the one open of the session's
+# file. The shell cannot do it: it tests a name and then opens it again, a
+# link followed, and what it creates it creates through a link. read copies
+# a regular file whose only name is this one to standard output; write
+# creates the file from standard input, and exits 3 when it created nothing.
+# The environment is emptied: perl loads the code PERL5OPT and PERL5LIB name.
+utm_file() {
+  /usr/bin/env -i /usr/bin/perl -e '
+use strict;
+use Fcntl;
+my ($mode, $name, $path) = @ARGV;
+sub fail { print STDERR "farclauder: $path: $_[0]\n"; exit $_[1] }
+my ($in, $out);
+if ($mode eq "read") {
+  sysopen($in, $name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK) or fail("$!", 1);
+  # The name is read again after the open: a second name removed since
+  # leaves the descriptor one link too.
+  my @opened = stat($in);
+  my @named = lstat($name);
+  -f $in && @named && $named[0] == $opened[0] && $named[1] == $opened[1] && $named[3] == 1
+    or fail("not a regular file with one name", 1);
+  $out = \*STDOUT;
+} else {
+  sysopen($out, $name, O_WRONLY | O_CREAT | O_EXCL, 0600) or fail("$!", 3);
+  $in = \*STDIN;
+}
+my $buffer;
+while (1) {
+  my $read = sysread($in, $buffer, 1 << 16);
+  defined $read or fail("$!", 1);
+  last unless $read;
+  my $done = 0;
+  while ($done < $read) {
+    my $wrote = syswrite($out, $buffer, $read - $done, $done);
+    defined $wrote or fail("$!", 1);
+    $done += $wrote;
+  }
+}
+close($out) or fail("$!", 1);
+' "$@"
+}
+
+utm_push() {
+  [ "$#" -eq 3 ] || die "usage: farclauder utm push <vm> <local file> <guest path>"
+  local name
+  utm_guest "$1" "$3"
+  utm_local "$2"
+  # The caller's mistake, said before utmctl starts. It holds nothing: the
+  # name is resolved again by utm_file, whose open is the one that counts,
+  # and which a link is left to.
+  [ -f "$name" ] || die "$2: not a regular file"
+  utm_file read "$name" "$2" | "$UTMCTL" file push "$1" "$3"
+}
+
+utm_pull() {
+  [ "$#" -eq 3 ] || die "usage: farclauder utm pull <vm> <guest path> <local file>"
+  local name status
+  utm_guest "$1" "$2"
+  utm_local "$3"
+  # The caller's mistake, said before utmctl starts, as in utm_push.
+  [ ! -e "$name" ] || die "$3: exists"
+  status=(0 0)
+  "$UTMCTL" file pull "$1" "$2" | utm_file write "$name" "$3" || status=("${PIPESTATUS[@]}")
+  # 3: utm_file created nothing, and the name is not this pull's to remove.
+  [ "${status[1]}" -ne 3 ] || exit 1
+  if [ "${status[0]}" -ne 0 ] || [ "${status[1]}" -ne 0 ]; then
+    /bin/rm -f -- "$name"
+    exit 1
+  fi
+}
+
 case "${1:-} ${2:-}" in
   "worktree remove") shift 2; worktree_remove "$@" ;;
-  *) die "usage: farclauder worktree remove <path>" ;;
+  "utm push") shift 2; utm_push "$@" ;;
+  "utm pull") shift 2; utm_pull "$@" ;;
+  *)
+    die "usage: farclauder worktree remove <path> | utm push <vm> <local file> <guest path> | utm pull <vm> <guest path> <local file>"
+    ;;
 esac
 SH
   ok "farclauder installed at $FARCLAUDER"
@@ -932,7 +1044,9 @@ sandbox["enableWeakerNetworkIsolation"] = True
 # .claude settings are protected paths no setting unlocks (install_farclauder).
 # The exclusion matches the call's text, by the absolute path, which is what
 # AGENTS.md tells sessions to type: the ~ form ran sandboxed.
-farclauder = [os.environ["FARCLAUDER_PATH"] + " worktree remove *"]
+# farclauder's utm push and pull: utmctl's own exclusion, below, covers a call
+# with no redirect, and these two take the file by its path.
+farclauder = [os.environ["FARCLAUDER_PATH"] + call for call in (" worktree remove *", " utm push *", " utm pull *")]
 sandbox["excludedCommands"] = ["/Applications/UTM.app/Contents/MacOS/utmctl *", "/Applications/Xcode.app/Contents/Developer/usr/bin/stapler validate *"] + farclauder
 # The harness: transcripts kept a week (every session can read every other's); the
 # CLI's background traffic is off in the env block above. Bypass mode cannot be

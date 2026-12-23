@@ -956,7 +956,13 @@ agent-put:
 # farclauder, as limen-install-agent writes it, run against throwaway clones:
 # it removes a worktree, checkout and record, and refuses everything else: a
 # locked worktree, a record that names another path, a symlink on the way, a
-# relative path, a name outside .claude/worktrees.
+# relative path, a name outside .claude/worktrees. Its utm push and pull run
+# against a stand-in for utmctl, put in the copy under test in place of UTM's:
+# a file goes in and comes out byte for byte, a pull that fails leaves no
+# file, and each refusal is checked for its reason: a local file outside the
+# transfer directory, by its path or through a link, one that is a link, no
+# regular file or has a second name, a pull over a name that exists, a link
+# to nothing included, a name utmctl would read as an option.
 [unix]
 farclauder:
     #!/usr/bin/env bash
@@ -1004,6 +1010,74 @@ farclauder:
     refuses "a name outside .claude/worktrees" worktree remove "$r/.git/worktrees/live"
     refuses "no record" worktree remove "$r/.claude/worktrees/none"
     refuses "another command" worktree delete "$r/.claude/worktrees/dead"
+    saying() { # saying <why> <args...>: refused, and for that reason
+        local why=$1 said; shift
+        if said=$("$tool" "$@" 2>&1 > /dev/null); then echo "farclauder did not refuse: $*" >&2; exit 1; fi
+        case "$said" in
+            *"$why"*) ;;
+            *) echo "farclauder refused \`$*\` saying \`$said\`, not \`$why\`" >&2; exit 1 ;;
+        esac
+        echo "refuses: $* ($why)"
+    }
+    saying "not an absolute path" utm push Windows relative/file 'C:\in'
+    saying "not a file of" utm push Windows /bin/ls 'C:\in'
+    saying "not a file of" utm pull Windows 'C:\out' /usr/out
+    saying "no such directory" utm pull Windows 'C:\out' "$scratch/none/out"
+    saying "not a virtual machine's name" utm push --help /bin/ls 'C:\in'
+    saying "not a path in the guest" utm push Windows /bin/ls --help
+    saying "not a path in the guest" utm pull Windows --help "$scratch/out"
+    saying "usage: farclauder utm push" utm push Windows /bin/ls
+    saying "usage: farclauder utm pull" utm pull Windows 'C:\out'
+    # Inside the transfer directory, which only macOS can hold. The stand-in
+    # keeps what is pushed, and answers a pull with the guest's file, or fails.
+    root="/private/tmp/claude-$(id -u)"
+    dir="$root/farclauder-utm"
+    made=""
+    for part in "$root" "$dir"; do
+        [ -d "$part" ] || { mkdir -p "$part" 2> /dev/null && made="$part $made"; } || true
+    done
+    if [ -d "$dir" ] && [ -w "$dir" ]; then
+        t="$dir/test.$$"
+        # shellcheck disable=SC2086 # made is a list of directories with no space in their names
+        trap 'rm -rf "$scratch" "$t".*; [ -z "$made" ] || rmdir $made 2> /dev/null || true' EXIT
+        # shellcheck disable=SC2016 # $1, $2 and $4 are the stand-in's own
+        printf '#!/bin/bash\ncase "$1 $2 $4" in\n"file push "*) exec /bin/cat > "%s/pushed" ;;\n"file pull guest") exec /bin/cat "%s/guest" ;;\nesac\nexit 7\n' "$scratch" "$scratch" > "$scratch/utmctl"
+        chmod 755 "$scratch/utmctl"
+        sed "s|^readonly UTMCTL=.*|readonly UTMCTL=$scratch/utmctl|" "$tool" > "$scratch/farclauder.utm"
+        chmod 755 "$scratch/farclauder.utm"
+        tool="$scratch/farclauder.utm"
+        grep -q "^readonly UTMCTL=$scratch/utmctl\$" "$tool" || { echo "utm: the stand-in is not in the copy under test" >&2; exit 1; }
+        printf 'one\0two\n\377' > "$t.file"
+        printf 'guest\0side\n\377' > "$scratch/guest"
+        "$tool" utm push Windows "$t.file" guest
+        cmp "$t.file" "$scratch/pushed"
+        echo "pushes: a file, byte for byte"
+        "$tool" utm pull Windows guest "$t.pulled"
+        cmp "$scratch/guest" "$t.pulled"
+        echo "pulls: a file, byte for byte"
+        saying "exists" utm pull Windows guest "$t.pulled"
+        cmp "$scratch/guest" "$t.pulled"
+        refuses "a pull utmctl fails" utm pull Windows none "$t.failed"
+        [ ! -e "$t.failed" ] || { echo "a failed pull left a file" >&2; exit 1; }
+        ln "$t.file" "$t.twin"
+        ln -s "${t##*/}.file" "$t.link"
+        ln -s "${t##*/}.nothing" "$t.dangling"
+        ln -s /dev/null "$t.null"
+        ln -s /bin "$t.out"
+        mkdir "$t.sub" && : > "$t.sub/file"
+        saying "one name" utm push Windows "$t.twin" guest
+        saying "Too many levels of symbolic links" utm push Windows "$t.link" guest
+        saying "not a regular file" utm push Windows "$t.none" guest
+        saying "not a regular file" utm push Windows "$t.sub" guest
+        saying "not a file of" utm push Windows "$t.out/ls" guest
+        saying "not a file of" utm push Windows "$t.sub/file" guest
+        saying "not a file of" utm push Windows "$root/file" guest
+        saying "File exists" utm pull Windows guest "$t.dangling"
+        saying "exists" utm pull Windows guest "$t.null"
+        [ -L "$t.link" ] && [ -L "$t.dangling" ] && [ -L "$t.null" ] && [ ! -e "$t.nothing" ] || { echo "a refused call followed a link" >&2; exit 1; }
+    else
+        echo "utm: no $dir on this system, what runs inside it is not run"
+    fi
 
 [windows]
 farclauder:
@@ -1080,6 +1154,8 @@ merge-settings:
         "sandbox.network.allowUnixSockets carries the agent socket": socket in net["allowUnixSockets"],
         "sandbox.network carries the domain lists": "github.com" in net["allowedDomains"] and "uploads.github.com" in net["deniedDomains"],
         "sandbox.excludedCommands carries farclauder by its absolute path": claude + "/bin/farclauder worktree remove *" in box["excludedCommands"],
+        "sandbox.excludedCommands carries farclauder's utm push and pull":
+            {claude + "/bin/farclauder utm push *", claude + "/bin/farclauder utm pull *"} <= set(box["excludedCommands"]),
     }
     if mode == "fresh":
         facts["a list the installer creates keeps the built-in entries"] = merged["autoMode"]["environment"][0] == "$defaults"
