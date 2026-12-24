@@ -346,7 +346,7 @@ packages:
     registry: farcloser
   - name: github/gh-stack@v0.3.0 # renovate: depName=github/gh-stack
     registry: farcloser
-  - name: packcloser/openssh@v10.6.2.3 # renovate: depName=packcloser/openssh
+  - name: packcloser/openssh@v10.6.2.4 # renovate: depName=packcloser/openssh
     registry: farcloser
   - name: forkcloser/taciturn@v0.4.0 # renovate: depName=forkcloser/taciturn
     registry: farcloser
