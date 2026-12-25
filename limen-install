@@ -348,7 +348,7 @@ packages:
     registry: farcloser
   - name: packcloser/openssh@v10.6.2.4 # renovate: depName=packcloser/openssh
     registry: farcloser
-  - name: forkcloser/taciturn@v0.4.0 # renovate: depName=forkcloser/taciturn
+  - name: forkcloser/taciturn@v0.5.0 # renovate: depName=forkcloser/taciturn
     registry: farcloser
 YAML
 

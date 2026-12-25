@@ -1080,7 +1080,7 @@ verify() {
   blob="$(printf '%s' "$BOT_KEY" | awk '{print $2}')"
   served="$(SSH_AUTH_SOCK="$AGENT_SOCKET" "$FORK_ADD" -L 2>/dev/null || true)"
   if ! grep -qF "$blob" <<<"$served"; then
-    err "the agent at $AGENT_SOCKET does not serve the key in $BOT_KEY_FILE — the agent lists a key only once its policy allows something: taciturn key create <name> -use locked -peers 'path=$FORK_GLOB/ssh,path=$FORK_GLOB/ssh-keygen'; taciturn key allow <name> --user git --host github.com --known-hosts $KNOWN_HOSTS; taciturn key sshsig <name> --namespace git; then re-run"
+    err "the agent at $AGENT_SOCKET does not serve the key in $BOT_KEY_FILE — the agent lists a key only once its policy allows something: taciturn key create <name> -kind enclave-p256 -use locked -peers 'path=$FORK_GLOB/ssh,path=$FORK_GLOB/ssh-keygen'; taciturn key allow <name> --user git --host github.com --known-hosts $KNOWN_HOSTS; taciturn key sshsig <name> --namespace git; then re-run"
     exit 1
   fi
   ok "agent serves the bot key"
