@@ -1,0 +1,168 @@
+# Written by hermetic, from the manifest beside it. Do not edit: `hermetic lock` rewrites it.
+schema = 1
+
+[tools.cli]
+version = "2.108.0"
+decision = "sha256:e3e3c7bb219919564bde646ee49235c7b1d81e84f810912abfc977d2d7bac4c6"
+evidence = ["attestation", "release"]
+provenance = true
+
+[tools.cli.platforms."darwin/arm64"]
+url = "https://github.com/cli/cli/releases/download/v2.108.0/gh_2.108.0_macOS_arm64.zip"
+digest = "sha256:1d64e18a3b08c9c22109179b4c7e71efee59851afdcf36a67f0dbedbb77dc509"
+size = 14320655
+unpack = "zip"
+tree = "sha256:8a0cd87adf13b0353adf0078d1bc9b229388510f6774acdbfb7cad3579254bba"
+provides = { gh = "gh_2.108.0_macOS_arm64/bin/gh" }
+
+[tools.cli.platforms."linux/amd64"]
+url = "https://github.com/cli/cli/releases/download/v2.108.0/gh_2.108.0_linux_amd64.tar.gz"
+digest = "sha256:09e70fd99387e52be0194131aafbac111d3404970ccc0a936f77654bba5f691e"
+size = 15257291
+unpack = "tar.gz"
+tree = "sha256:495f0f344aac4907a77eeda7f1919969a66b26ac0180e345634ad8c81740569c"
+provides = { gh = "gh_2.108.0_linux_amd64/bin/gh" }
+
+[tools.cli.platforms."linux/arm64"]
+url = "https://github.com/cli/cli/releases/download/v2.108.0/gh_2.108.0_linux_arm64.tar.gz"
+digest = "sha256:46bb1b078dc84ce817b6a14dc1eeb3e1d7c7e6c16f61a84b73ed8a2f4466df02"
+size = 13866349
+unpack = "tar.gz"
+tree = "sha256:601995e8d8e69d2764993c7b39ed08fed3745557b79c5c450ba46fd459ceea98"
+provides = { gh = "gh_2.108.0_linux_arm64/bin/gh" }
+
+[tools.cli.platforms."windows/amd64"]
+url = "https://github.com/cli/cli/releases/download/v2.108.0/gh_2.108.0_windows_amd64.zip"
+digest = "sha256:fbf16c540c4c167fd0b55da15e52cd62ee47a36bdb54e3092583699eff301ef7"
+size = 15420133
+unpack = "zip"
+tree = "sha256:b9b14f9196d54f03b177f31924ce460fea061e0529427e0bd434289aa0e2fc43"
+provides = { gh = "bin/gh.exe" }
+
+[tools.cli.platforms."windows/arm64"]
+url = "https://github.com/cli/cli/releases/download/v2.108.0/gh_2.108.0_windows_arm64.zip"
+digest = "sha256:b5c83ab9c836e89ebbe779902495565903b9eddf98688c7bf4af8898693c087e"
+size = 13839077
+unpack = "zip"
+tree = "sha256:e994349af2e66c8835aeb73f16294d008f8ce61185ff4185e17dc0c5f15db68c"
+provides = { gh = "bin/gh.exe" }
+
+[tools.gh-stack]
+version = "0.3.0"
+decision = "sha256:4ea26629d471af382796a20e55101d9d8d628027b2301489e9c2ac67606b33c3"
+evidence = ["attestation"]
+provenance = true
+
+[tools.gh-stack.platforms."darwin/arm64"]
+url = "https://github.com/github/gh-stack/releases/download/v0.3.0/darwin-arm64"
+digest = "sha256:70c0cb11346ad5d4f97a02a5cf5242052254d1775d356dc0759f035457873850"
+size = 25862562
+unpack = "none"
+tree = "sha256:419d99d22fd984cfdc2978b537e6e09b630238ba9af7c89d7cf798033d84ddd6"
+provides = { gh-stack = "darwin-arm64" }
+
+[tools.gh-stack.platforms."linux/amd64"]
+url = "https://github.com/github/gh-stack/releases/download/v0.3.0/linux-amd64"
+digest = "sha256:957e822cfa7e435cd84a297cd96c419b58e51e3ac58be249762c24bd9e45099b"
+size = 26885107
+unpack = "none"
+tree = "sha256:c286c21f0d118ebfcd875aa099aa08f33e0920acdef2690d7edae7a036ba325c"
+provides = { gh-stack = "linux-amd64" }
+
+[tools.gh-stack.platforms."linux/arm64"]
+url = "https://github.com/github/gh-stack/releases/download/v0.3.0/linux-arm64"
+digest = "sha256:803ec91eeba9b2ac38827e299a79830fe75ca7284f0c28d60e6a2704bb34ed13"
+size = 25077391
+unpack = "none"
+tree = "sha256:3cc3ebb8566d45383b0f037b514f1e83f3672a8bdfede00f4b9cfbded434ecad"
+provides = { gh-stack = "linux-arm64" }
+
+[tools.gh-stack.platforms."windows/amd64"]
+url = "https://github.com/github/gh-stack/releases/download/v0.3.0/windows-amd64.exe"
+digest = "sha256:54b89068a1773d0e8d5a6a134aa152aedc3672f7f55888e50e448e6eeab9565f"
+size = 27477504
+unpack = "none"
+tree = "sha256:15a53cb8f6bff1f4ca05da07e33faba20ef51e7e7c9c31560fa0a5d0578fda9a"
+provides = { gh-stack = "windows-amd64.exe" }
+
+[tools.gh-stack.platforms."windows/arm64"]
+url = "https://github.com/github/gh-stack/releases/download/v0.3.0/windows-arm64.exe"
+digest = "sha256:4eb495831abdb338e441e40b09fb8d652362b5fd2938d1b8503a7ecd08ce77a7"
+size = 25442816
+unpack = "none"
+tree = "sha256:a0003c972462694ddbe45e39986e257f0ece0362d7879f0d375261682b22b937"
+provides = { gh-stack = "windows-arm64.exe" }
+
+[tools.limen]
+version = "0.39.0-alpha.3"
+decision = "sha256:a38cb105ef770ba5f2816c4004cf77e78e9c0bc4a1a5407ebc60b9b77f2eaca0"
+evidence = ["attestation", "sigstore"]
+provenance = true
+
+[tools.limen.platforms."darwin/arm64"]
+url = "https://github.com/farcloser/limen/releases/download/v0.39.0-alpha.3/limen_0.39.0-alpha.3_darwin_arm64.tar.gz"
+digest = "sha256:166811354823507acee2c4b3db0b6958700711824956483b43b84f0b014f5bd1"
+size = 4941557
+unpack = "tar.gz"
+tree = "sha256:b8d5b3fedefa53a8126aaf807502188cafe224da94255fb5863f96e487752703"
+provides = { limen = "limen", limen-lint-go = "limen-lint-go" }
+
+[tools.limen.platforms."linux/amd64"]
+url = "https://github.com/farcloser/limen/releases/download/v0.39.0-alpha.3/limen_0.39.0-alpha.3_linux_amd64.tar.gz"
+digest = "sha256:8b61713eef446bb0196ace85758f9d69bab41d3ceab62c2edd6a61b8d414366b"
+size = 5548772
+unpack = "tar.gz"
+tree = "sha256:0e8ae4eda54e933e8688af7e9bce4680b3af16ea44891e03cef15bf4d683fa11"
+provides = { limen = "limen", limen-lint-go = "limen-lint-go" }
+
+[tools.limen.platforms."linux/arm64"]
+url = "https://github.com/farcloser/limen/releases/download/v0.39.0-alpha.3/limen_0.39.0-alpha.3_linux_arm64.tar.gz"
+digest = "sha256:ffaeced813bca3c9cc77140809e116bc73c3941b887850b34f3dec0a09a69d96"
+size = 5037611
+unpack = "tar.gz"
+tree = "sha256:0ee62122c5ef449f77bfb309623adb921932f7fc6b9cbe45444787283ba0269c"
+provides = { limen = "limen", limen-lint-go = "limen-lint-go" }
+
+[tools.limen.platforms."windows/amd64"]
+url = "https://github.com/farcloser/limen/releases/download/v0.39.0-alpha.3/limen_0.39.0-alpha.3_windows_amd64.tar.gz"
+digest = "sha256:1a21727bf4a85ea4c2cf77703a5fe83d46034a336e767a9ba1305259c7475803"
+size = 5474805
+unpack = "tar.gz"
+tree = "sha256:d3850381c970e9d61dbb3afce3ccef803519a5a6a863791a95ddfc8bd6e13345"
+provides = { limen = "limen.exe", limen-lint-go = "limen-lint-go.exe" }
+
+[tools.limen.platforms."windows/arm64"]
+url = "https://github.com/farcloser/limen/releases/download/v0.39.0-alpha.3/limen_0.39.0-alpha.3_windows_arm64.tar.gz"
+digest = "sha256:4788b4fa419885cbfbd7971cc41e538f8b772a91dcbaa6995b0fbd4fc2b329fb"
+size = 4910430
+unpack = "tar.gz"
+tree = "sha256:28c7e624edda47eec0735ea08df9f90f88f61f1f81cf1b15cd53d915dfc11f6a"
+provides = { limen = "limen.exe", limen-lint-go = "limen-lint-go.exe" }
+
+[tools.openssh]
+version = "10.6.2.4"
+decision = "sha256:9dc2da5aeb59443dd5239bf0e69a7082c7f40b6ec1d437fabc4b0f3c52672693"
+evidence = ["attestation", "sigstore"]
+provenance = true
+
+[tools.openssh.platforms."darwin/arm64"]
+url = "https://github.com/packcloser/openssh/releases/download/v10.6.2.4/openssh_10.6.2.4_darwin_arm64.tar.gz"
+digest = "sha256:2587ceaa7711311b3fa3f1b64194e75c762a7c86d3ff37f0f2028189f48077e3"
+size = 5934778
+unpack = "tar.gz"
+tree = "sha256:4226a0080418dd9102cd8929feb934782f2941ddd06132bb287e6ecaeb8d8ed8"
+provides = { scp = "openssh_10.6.2.4_darwin_arm64/bin/scp", sftp = "openssh_10.6.2.4_darwin_arm64/bin/sftp", ssh = "openssh_10.6.2.4_darwin_arm64/bin/ssh", ssh-add = "openssh_10.6.2.4_darwin_arm64/bin/ssh-add", ssh-agent = "openssh_10.6.2.4_darwin_arm64/bin/ssh-agent", ssh-agent-install = "openssh_10.6.2.4_darwin_arm64/bin/ssh-agent-install", ssh-keygen = "openssh_10.6.2.4_darwin_arm64/bin/ssh-keygen", ssh-keyscan = "openssh_10.6.2.4_darwin_arm64/bin/ssh-keyscan", sshd-install = "openssh_10.6.2.4_darwin_arm64/bin/sshd-install", sshd-uninstall = "openssh_10.6.2.4_darwin_arm64/bin/sshd-uninstall" }
+
+[tools.taciturn]
+version = "0.5.0"
+decision = "sha256:252c98529aabd93de821976bb5761a662da49825af2105a9f8d8bb80199a8a7f"
+evidence = ["attestation", "sigstore"]
+provenance = true
+
+[tools.taciturn.platforms."darwin/arm64"]
+url = "https://github.com/forkcloser/taciturn/releases/download/v0.5.0/taciturn_0.5.0_darwin_arm64.tar.gz"
+digest = "sha256:936572ca9dec3dcf8556b1b804c512a79ad8052d7baa02cff88b506155725ba5"
+size = 2133866
+unpack = "tar.gz"
+tree = "sha256:9b963d8e7544a9170a919ee0a9d0bc32e85272687adaaec72174e01152dfd575"
+provides = { taciturn = "Taciturn.app/Contents/MacOS/taciturn" }

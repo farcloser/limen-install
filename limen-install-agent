@@ -18,11 +18,11 @@
 #
 # The ssh client and the signer are the fork's, packcloser/openssh from the
 # machine toolset (security keys and ECDSA built in, the latter since it links
-# LibreSSL), named by real path: a session's hermetic root carries no
-# openssh, so the toolset's link resolves nothing there, and git execs
-# gpg.ssh.program with no shell in between. The path is the pinned version's:
-# a bump moves it on the next run of this script, and hermetic keeps the old
-# version's files until they are pruned, so nothing breaks in between.
+# LibreSSL), named by real path: git execs gpg.ssh.program with no shell in
+# between, and from inside a project's environment a typed name is the
+# project's or nothing. The path is the pinned version's: a bump moves it on
+# the next run of this script, and hermetic keeps the old version's files until
+# they are pruned, so nothing breaks in between.
 #
 # Usage:
 #   limen-install-agent [--write DIR]... [--org NAME]... [--socket PATH]
@@ -30,12 +30,12 @@
 #                       <login> <email> <public-key-file>
 #
 # The sessions' tool root (--agent-root, default ~/.local/share/limen-agent): a
-# hermetic root of their own, a home for the verifiers, the Go, cargo and XDG
-# caches. A session may write it, its own project directory (the sandbox always
-# allows the working directory), and any --write directory given, exactly as
-# given; nothing else of the human's: the human's own tool roots leave the
-# sandbox's write list. The root gets the toolset's pins and nothing per
-# repository: sessions approve policies and install pins themselves.
+# hermetic root of their own, a home for the tools that keep state under one,
+# the Go, cargo and XDG caches. A session may write it, its own project
+# directory (the sandbox always allows the working directory), and any --write
+# directory given, exactly as given; nothing else of the human's: the human's
+# own tool roots leave the sandbox's write list. The root gets the machine's
+# toolset and nothing per repository: sessions allow projects themselves.
 # Design: limen's book/identity.md, "The bot's sandbox".
 #
 # --org NAME, repeatable, names a GitHub organization or account whose
@@ -57,8 +57,7 @@ set -euo pipefail
 # limen-install: on a machine that has the toolset, head, cp, ln, mkdir, awk
 # and grep on PATH are a checkout's links when run from inside one, and
 # resolve to nothing when run from outside, so the same command line behaves
-# by the current directory. The shell's PATH follows, for hermetic in the
-# root's bin.
+# by the current directory. The shell's PATH follows, for hermetic.
 PATH="/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
 export PATH
 
@@ -111,24 +110,37 @@ for tool in python3 curl hermetic; do
 done
 readonly AGENT_ROOT WRITE ORGS
 
-# The fork, by real path (header). `hermetic which` reads a checkout's own
-# .hermetic/hermetic.yaml before the toolset's pins in its root: resolved from
-# /, where there is none. The root is the shell's, HERMETIC_ROOT_DIR or the
-# binary's default, the same one limen-install filled from this shell.
+# The fork, by real path (header): the file the machine's manifest runs under
+# the name, whatever project this run stands in. The root is the shell's,
+# HERMETIC_HOME or hermetic's default, the same one limen-install filled from
+# this shell.
 MACHINE_HERMETIC="$(command -v hermetic)"
 readonly MACHINE_HERMETIC
-FORK_SSH="$(cd / && "$MACHINE_HERMETIC" which ssh 2>/dev/null || true)"
+# The machine root's links, where the name a session types is found. A name
+# this script runs through one is given by this path: /usr/bin leads the run's
+# PATH, and a bare ssh there is Apple's.
+MACHINE_LINKS="$("$MACHINE_HERMETIC" root | awk -F '\t' '$1 == "data" {print $2}')/bin"
+readonly MACHINE_LINKS
+[ "$MACHINE_LINKS" != /bin ] || { err "hermetic root names no data directory"; exit 1; }
+FORK_SSH="$("$MACHINE_HERMETIC" which --global ssh 2>/dev/null || true)"
 case "$FORK_SSH" in
-  */github.com/packcloser/openssh/*/bin/ssh) ;;
+  */openssh_*/bin/ssh) ;;
   *) err "ssh resolves to ${FORK_SSH:-nothing}, not to packcloser/openssh from the machine toolset — run limen-install first"; exit 1 ;;
 esac
 readonly FORK_SSH FORK_KEYGEN="$FORK_SSH-keygen" FORK_ADD="$FORK_SSH-add"
-# The fork's two clients as taciturn's peer globs: the store's package
-# directory is version, archive, archive directory, bin, so the version-bearing
-# components are globbed and a pin bump keeps the key's peers. One glob per
-# root, never a root as a whole: a binary a session planted elsewhere is no peer.
-readonly FORK_GLOB="${FORK_SSH%/openssh/*}/openssh/*/*/*/bin"
 [ -x "$FORK_KEYGEN" ] && [ -x "$FORK_ADD" ] || { err "no ssh-keygen and ssh-add beside $FORK_SSH"; exit 1; }
+# The fork's two clients as taciturn's peers: each by its designated
+# requirement, the signer and the program's identifier, which a copy in any
+# root and the next version satisfy alike. Never a path: the store names a
+# tree by its digest, so a path is one version's, and whoever can write a file
+# at a path is that peer.
+requirement() {  # $1=file
+  codesign -d -r- "$1" 2>/dev/null | sed -n 's/^designated => //p' | sed 's# /\* exists \*/##g'
+}
+PEER_SSH="$(requirement "$FORK_SSH")"
+PEER_KEYGEN="$(requirement "$FORK_KEYGEN")"
+readonly PEER_SSH PEER_KEYGEN
+[ -n "$PEER_SSH" ] && [ -n "$PEER_KEYGEN" ] || { err "$FORK_SSH and $FORK_KEYGEN carry no designated requirement (codesign -d -r-): the agent would have no signer to admit"; exit 1; }
 # The bot has one key, and ssh offers a key only when its algorithm is in the
 # accepted list; the fork's default list carries no ECDSA. A named list, the
 # key's own algorithm and nothing else — never `+`, which re-admits the default set.
@@ -156,7 +168,7 @@ readonly GITCONFIG="$CLAUDE_HOME/gitconfig" GITIGNORE="$CLAUDE_HOME/gitignore"
 readonly SETTINGS="$CLAUDE_HOME/settings.json"
 readonly AGENT_HERMETIC="$AGENT_ROOT/hermetic" AGENT_HOME="$AGENT_ROOT/home"
 readonly SESSION_SSH_CONFIG="$AGENT_ROOT/ssh_config"
-readonly AGENT_FORK_GLOB="$AGENT_HERMETIC/store/pkgs/github_release/github.com/packcloser/openssh/*/*/*/bin"
+readonly OWN="${XDG_DATA_HOME:-$HOME/.local/share}/limen-install"
 readonly GOCACHE_LABEL="world.farcloser.limen-agent.gocache"
 readonly GOCACHE_TRIM="$CLAUDE_HOME/bin/gocache-trim"
 readonly GOCACHE_PLIST="$HOME/Library/LaunchAgents/$GOCACHE_LABEL.plist" GOCACHE_LOG="$HOME/Library/Logs/limen-agent-gocache.log"
@@ -482,72 +494,69 @@ pin_github_host_keys() {
   ok "GitHub host keys pinned: $KNOWN_HOSTS ($(grep -c '^github.com ' "$KNOWN_HOSTS") keys)"
 }
 
-# The sessions' hermetic root: the toolset's pins, linked to the machine's
-# root (hermetic.yaml, registry.yaml, policy.yaml and the checksums limen-install
-# wrote), so a session resolves limen and the fork by name through the same
-# binary, into a store of its own, lazily on first use. Links, never copies,
-# and bin/hermetic likewise: a copy is the pin of the day it was made, and
-# nothing runs this script at night, so a copied pin stayed where the last
-# hand run left it while the machine's moved; a link follows the nightly bump.
-# limen-install moves each of the four in by a rename, the checksums of new
-# pins before the pins, so a session reads an old file or a new one and never
-# pins without their checksums. Every link hermetic plants in a root's bin
-# points at that root's bin/hermetic, and it links nothing into a root that
-# has none.
-# The recipes' PATH is this bin and the base system, so this is the one
-# hermetic a session's recipes see; it reads HERMETIC_ROOT_DIR from the
-# sessions' settings. Nothing per repository: a session approves a checkout's
-# policy and installs its pins itself, into this root.
+# The sessions' hermetic root: the machine's manifest and its lock, copied
+# from the machine's root, and the toolset installed into a store of the
+# root's own. A root keeps its own two files, so limen-install is told where
+# this one is ($OWN/sessions-root) and brings it along at every run of its
+# own, the nightly one included: a copy made here alone would stay on the pins
+# of the day this script last ran. Each file goes in by a rename, since
+# sessions type names while this runs.
+# A session's settings name the root (HERMETIC_HOME), and its PATH is the
+# human's shell's: a name typed there finds the machine's link, whose launcher
+# hands it to hermetic under the root the caller names. The links and the
+# launcher `hermetic install` leaves in this root are on no session's PATH.
+# What a tool run in a project's environment needs of a session's own is
+# passed by the root's configuration, since a project's manifest knows nothing
+# of the machine. Nothing per repository: a session allows a checkout itself.
 install_agent_root() {
-  mkdir -p "$AGENT_HERMETIC/bin" "$AGENT_HOME" "$AGENT_ROOT/go" "$AGENT_ROOT/go-build" "$AGENT_ROOT/cargo" "$AGENT_ROOT/cache" "$AGENT_ROOT/sigstore" "$AGENT_ROOT/share"
-  local machine_root f
-  machine_root="$(cd / && "$MACHINE_HERMETIC" root-dir)"
-  machine_root="${machine_root%/store}"
-  # A session's shell has HERMETIC_ROOT_DIR set to the sessions' root, and the
-  # machine's hermetic then answers that root: each link below would replace
-  # a pin file with a link to itself.
-  if [ "$machine_root" -ef "$AGENT_HERMETIC" ]; then
-    err "hermetic's root here is the sessions' own ($AGENT_HERMETIC; HERMETIC_ROOT_DIR=${HERMETIC_ROOT_DIR:-unset}) — run this from a shell whose root is the machine's"
+  mkdir -p "$AGENT_HERMETIC" "$AGENT_HOME" "$AGENT_ROOT/go" "$AGENT_ROOT/go-build" "$AGENT_ROOT/cargo" "$AGENT_ROOT/cache" "$AGENT_ROOT/sigstore" "$AGENT_ROOT/share"
+  local machine_config f
+  machine_config="$("$MACHINE_HERMETIC" root | awk -F '\t' '$1 == "config" {print $2}')"
+  [ -n "$machine_config" ] || { err "hermetic root names no config directory"; exit 1; }
+  # A session's shell has HERMETIC_HOME set to the sessions' root, and the
+  # machine's hermetic then answers that root: the copy below would be of the
+  # sessions' own files.
+  if [ "$machine_config" -ef "$AGENT_HERMETIC" ]; then
+    err "hermetic's root here is the sessions' own ($AGENT_HERMETIC; HERMETIC_HOME=${HERMETIC_HOME:-unset}) — run this from a shell whose root is the machine's"
     exit 1
   fi
-  # A link already right is left alone; another is made beside its place and
-  # renamed into it. Sessions run while this script does, and a name that is
-  # replaced is one a session may find absent: `ln -sf` on the place removes
-  # the name, then makes it, and a rename over it is not without that moment
-  # on every system (macOS has shown it). When the name is bin/hermetic, the
-  # session has none of its tools, each of them a link to it ("go":
-  # executable file not found in $PATH). On the staged name, -f clears what
-  # an interrupted run left and -n keeps ln from following it (the spelling
-  # BSD and GNU ln share; BSD's -h is GNU's --help).
-  for f in hermetic.yaml registry.yaml policy.yaml aqua-checksums.json; do
-    [ -f "$machine_root/$f" ] || { err "$machine_root/$f is missing — run limen-install first"; exit 1; }
-    if [ ! -L "$AGENT_HERMETIC/$f" ] || [ "$(readlink "$AGENT_HERMETIC/$f")" != "$machine_root/$f" ]; then
-      ln -sfn "$machine_root/$f" "$AGENT_HERMETIC/.$f.new"
-      mv -f "$AGENT_HERMETIC/.$f.new" "$AGENT_HERMETIC/$f"
-    fi
-    [ "$AGENT_HERMETIC/$f" -ef "$machine_root/$f" ] || { err "$AGENT_HERMETIC/$f is not the machine's $f"; exit 1; }
+  for f in hermetic.lock hermetic.toml; do
+    [ -f "$machine_config/$f" ] || { err "$machine_config/$f is missing — run limen-install first"; exit 1; }
   done
-  [ -x "$machine_root/bin/hermetic" ] || { err "$machine_root/bin/hermetic is missing — run limen-install first"; exit 1; }
-  if [ ! -L "$AGENT_HERMETIC/bin/hermetic" ] || [ "$(readlink "$AGENT_HERMETIC/bin/hermetic")" != "$machine_root/bin/hermetic" ]; then
-    ln -sfn "$machine_root/bin/hermetic" "$AGENT_HERMETIC/bin/.hermetic.new"
-    mv -f "$AGENT_HERMETIC/bin/.hermetic.new" "$AGENT_HERMETIC/bin/hermetic"
-  fi
-  [ "$AGENT_HERMETIC/bin/hermetic" -ef "$machine_root/bin/hermetic" ] || { err "$AGENT_HERMETIC/bin/hermetic is not the machine's hermetic"; exit 1; }
+  put 0644 "$AGENT_HERMETIC/config.toml" <<'TOML'
+# Written by limen-install-agent; rewritten whole on every run.
+schema = 1
+# What a session's machine sets and a tool run in a project's environment
+# needs: the sandbox's temporary directory and its ssh command, the sessions'
+# caches and home, the bot's git, ssh and gh configuration.
+pass-env = [
+    "TMPDIR",
+    "GOPATH", "GOCACHE", "GOMODCACHE", "CARGO_HOME", "TUF_ROOT", "LIMEN_AGENT_HOME",
+    "GIT_CONFIG_GLOBAL", "GIT_SSH_COMMAND", "SRT_SSH_PROXY_COMMAND", "SSH_AUTH_SOCK", "SSH_CONFIG_INCLUDE",
+    "GH_CONFIG_DIR",
+]
+TOML
+  put 0644 "$AGENT_HERMETIC/hermetic.lock" < "$machine_config/hermetic.lock"
+  put 0644 "$AGENT_HERMETIC/hermetic.toml" < "$machine_config/hermetic.toml"
+  HERMETIC_HOME="$AGENT_HERMETIC" "$MACHINE_HERMETIC" install --global
+  mkdir -p "$OWN"
+  printf '%s\n' "$AGENT_HERMETIC" | put 0644 "$OWN/sessions-root"
   # gh's stack extension, which the agreement makes a stack with: the
   # toolset's pin, so a session runs the release's own bytes, attested, at
-  # the version Renovate moves, fetched on first use like any pin. gh looks
-  # for an extension at XDG_DATA_HOME/gh/extensions/gh-<name>/gh-<name>
-  # (XDG_DATA_HOME is this root's share, in the settings) and takes a link to
-  # a directory there for a local extension, one it never upgrades itself.
-  # The program in that directory is a link to the sessions' hermetic under
-  # the tool's name, as each link in its bin is, staged and renamed like the
-  # links above. The directory's link is made once and never replaced: what
-  # else sits at its name is an extension gh installed, bytes no pin covers.
-  grep -q '^  - name: github/gh-stack@' "$machine_root/hermetic.yaml" || { err "$machine_root/hermetic.yaml does not pin github/gh-stack — run limen-install first"; exit 1; }
+  # the version Renovate moves. gh looks for an extension at
+  # XDG_DATA_HOME/gh/extensions/gh-<name>/gh-<name> (XDG_DATA_HOME is this
+  # root's share, in the settings) and takes a link to a directory there for a
+  # local extension, one it never upgrades itself. The program in that
+  # directory is a link to the machine's link of the name, which a session's
+  # root answers like any name it types, staged and renamed: a name that is
+  # replaced is one a session may find absent. The directory's link is made
+  # once and never replaced: what else sits at its name is an extension gh
+  # installed, bytes no pin covers.
+  [ -L "$MACHINE_LINKS/gh-stack" ] || { err "$MACHINE_LINKS/gh-stack is missing: the machine's manifest provides no gh-stack — run limen-install first"; exit 1; }
   local ext="$AGENT_ROOT/share/gh/extensions/gh-stack" ext_dir="$AGENT_ROOT/share/gh-stack"
   mkdir -p "$ext_dir" "${ext%/*}"
-  if [ ! -L "$ext_dir/gh-stack" ] || [ "$(readlink "$ext_dir/gh-stack")" != "$AGENT_HERMETIC/bin/hermetic" ]; then
-    ln -sfn "$AGENT_HERMETIC/bin/hermetic" "$ext_dir/.gh-stack.new"
+  if [ ! -L "$ext_dir/gh-stack" ] || [ "$(readlink "$ext_dir/gh-stack")" != "$MACHINE_LINKS/gh-stack" ]; then
+    ln -sfn "$MACHINE_LINKS/gh-stack" "$ext_dir/.gh-stack.new"
     mv -f "$ext_dir/.gh-stack.new" "$ext_dir/gh-stack"
   fi
   if [ ! -e "$ext" ] && [ ! -L "$ext" ]; then
@@ -556,8 +565,7 @@ install_agent_root() {
     err "$ext is not this script's link to $ext_dir — remove it, then re-run"
     exit 1
   fi
-  [ "$ext/gh-stack" -ef "$machine_root/bin/hermetic" ] || { err "$ext/gh-stack is not the machine's hermetic"; exit 1; }
-  ok "sessions' tool root: $AGENT_ROOT (hermetic $("$MACHINE_HERMETIC" version) through $AGENT_HERMETIC/bin/hermetic, pins from $machine_root)"
+  ok "sessions' tool root: $AGENT_ROOT (hermetic $("$MACHINE_HERMETIC" version), root $AGENT_HERMETIC, toolset from $machine_config)"
 }
 
 # The bound on the sessions' Go build cache. Go trims its cache by age and
@@ -842,21 +850,20 @@ sockets[:] = [s for s in sockets if not (s.endswith(secretive) and os.path.expan
 if os.environ["SOCKET"] not in (os.path.expanduser(s) for s in sockets):
     sockets.append(os.environ["SOCKET"])
 # The sessions' tool root: every tool a session runs or caches resolves there.
-# The aqua variables of the previous installer go: hermetic derives the
-# library's from HERMETIC_ROOT_DIR and scrubs every AQUA_* it is given.
+# HERMETIC_ROOT_DIR was this block's own, for the hermetic before this one,
+# and this one refuses a HERMETIC_ variable it does not know.
 root = os.environ["ROOT"]
-for key in ("AQUA_ROOT_DIR", "AQUA_GLOBAL_CONFIG", "AQUA_POLICY_CONFIG", "HERMETIC_ROOT_DIR", "LIMEN_AGENT_HOME", "GOPATH", "GOMODCACHE", "GOCACHE", "CARGO_HOME", "XDG_CACHE_HOME", "TUF_ROOT", "XDG_DATA_HOME", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "SSH_CONFIG_INCLUDE"):
+for key in ("HERMETIC_ROOT_DIR", "HERMETIC_HOME", "LIMEN_AGENT_HOME", "GOPATH", "GOMODCACHE", "GOCACHE", "CARGO_HOME", "XDG_CACHE_HOME", "TUF_ROOT", "XDG_DATA_HOME", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "SSH_CONFIG_INCLUDE"):
     env.pop(key, None)  # re-added below in a fixed order, so a re-run rewrites nothing
 env.update({
-    "HERMETIC_ROOT_DIR": root + "/hermetic",
+    "HERMETIC_HOME": root + "/hermetic",
     "LIMEN_AGENT_HOME": root + "/home",
     "GOPATH": root + "/go",
     "GOMODCACHE": root + "/go/pkg/mod",
     "GOCACHE": root + "/go-build",
     "CARGO_HOME": root + "/cargo",
     "XDG_CACHE_HOME": root + "/cache",
-    # cosign reads TUF_ROOT for its trusted-root cache (slsa-verifier reads HOME
-    # only, which the env prefix on the aqua recipes covers).
+    # cosign reads TUF_ROOT for its trusted-root cache.
     "TUF_ROOT": root + "/sigstore",
     # gh keeps its extensions under XDG_DATA_HOME/gh: the root's share, where
     # install_agent_root links gh-stack, the toolset's pin.
@@ -877,7 +884,7 @@ def tilde(p):
     return "~" + p[len(home):] if p.startswith(home + "/") else p
 writes = [tilde(w) for w in os.environ["WRITE_DIRS"].split("\n") if w]
 known = {"~/go", "~/Applications/go", "~/Library/Caches/go-build",
-         "~/.local/share/aquaproj-aqua", "~/Library/Application Support/hermetic",
+         "~/Library/Application Support/hermetic",
          "~/.cache/gh", "~/.sigstore", "~/.cargo"}
 fs = settings.setdefault("sandbox", {}).setdefault("filesystem", {})
 kept = [p for p in fs.get("allowWrite", []) if p not in known and not p.startswith("/var/folders/")]
@@ -1080,7 +1087,7 @@ verify() {
   blob="$(printf '%s' "$BOT_KEY" | awk '{print $2}')"
   served="$(SSH_AUTH_SOCK="$AGENT_SOCKET" "$FORK_ADD" -L 2>/dev/null || true)"
   if ! grep -qF "$blob" <<<"$served"; then
-    err "the agent at $AGENT_SOCKET does not serve the key in $BOT_KEY_FILE — the agent lists a key only once its policy allows something: taciturn key create <name> -kind enclave-p256 -use locked -peers 'path=$FORK_GLOB/ssh,path=$FORK_GLOB/ssh-keygen'; taciturn key allow <name> --user git --host github.com --known-hosts $KNOWN_HOSTS; taciturn key sshsig <name> --namespace git; then re-run"
+    err "the agent at $AGENT_SOCKET does not serve the key in $BOT_KEY_FILE — the agent lists a key only once its policy allows something: taciturn key create <name> -kind enclave-p256 -use locked -peers '$PEER_SSH,$PEER_KEYGEN'; taciturn key allow <name> --user git --host github.com --known-hosts $KNOWN_HOSTS; taciturn key sshsig <name> --namespace git; then re-run"
     exit 1
   fi
   ok "agent serves the bot key"
@@ -1099,36 +1106,28 @@ verify() {
     *)
       # "agent refused operation" is the agent's own answer, before GitHub is
       # asked anything: the key's peers do not name the client that asked. The
-      # peers are the fork's clients by store path, and the store moves with the
-      # root (an aqua root to hermetic's), so the entries name the old path. The
       # key's name is the comment taciturn prints with the public key.
       if grep -q 'agent refused operation' <<<"$output"; then
         local key_name
         key_name="$(printf '%s' "$BOT_KEY" | awk '{print $3}')"
-        err "the agent refused to sign with the key: its peers do not name the fork's clients under $FORK_GLOB (the store moved with the root?) — taciturn key peers ${key_name:-<name>} -add 'path=$FORK_GLOB/ssh' -add 'path=$FORK_GLOB/ssh-keygen', and the same under the sessions' root, 'path=$AGENT_FORK_GLOB/ssh' and 'path=$AGENT_FORK_GLOB/ssh-keygen'"
+        err "the agent refused to sign with the key: its peers do not name the fork's clients — taciturn key peers ${key_name:-<name>} -add '$PEER_SSH'; taciturn key peers ${key_name:-<name>} -add '$PEER_KEYGEN' (one entry a call); then re-run"
         exit 1
       fi
       err "GitHub did not authenticate the key: $output"; err "register the public key on $BOT_LOGIN as an authentication key (and as a signing key)"; exit 1 ;;
   esac
-  # The same handshake through the sessions' copy of the fork, the one a
-  # session's bare `ssh` resolves to (HERMETIC_ROOT_DIR dispatches the machine
-  # root's link into the sessions' root): it proves that copy is a peer of
-  # the key. The options are pinned on the command line as above, where the
-  # human's own ~/.ssh/config, read first and winning on everything it sets,
-  # cannot reach them; that file is denied to a session, so a session needs
-  # no such pinning and its options file does the work.
+  # The same handshake through the name a session types: the machine's link
+  # under the sessions' root, which runs that root's own copy of the fork. It
+  # proves the root answers its names. The options are pinned on the command
+  # line as above, where the human's own ~/.ssh/config, read first and winning
+  # on everything it sets, cannot reach them; that file is denied to a
+  # session, so a session needs no such pinning and its options file does the
+  # work.
   local session_output session_greeting
-  session_output="$(HERMETIC_ROOT_DIR="$AGENT_HERMETIC" "${MACHINE_HERMETIC%/hermetic}/ssh" -o "IdentityAgent=\"$AGENT_SOCKET\"" -o IdentitiesOnly=no -o "PubkeyAcceptedAlgorithms=$KEY_ALGO" -o UserKnownHostsFile="$KNOWN_HOSTS" -o StrictHostKeyChecking=yes -o ControlMaster=no -o ControlPath=none -T git@github.com 2>&1 || true)"
+  session_output="$(HERMETIC_HOME="$AGENT_HERMETIC" "$MACHINE_LINKS/ssh" -o "IdentityAgent=\"$AGENT_SOCKET\"" -o IdentitiesOnly=no -o "PubkeyAcceptedAlgorithms=$KEY_ALGO" -o UserKnownHostsFile="$KNOWN_HOSTS" -o StrictHostKeyChecking=yes -o ControlMaster=no -o ControlPath=none -T git@github.com 2>&1 || true)"
   session_greeting="$(grep -m1 '^Hi ' <<<"$session_output" || true)"
   case "$session_greeting" in
     "Hi $BOT_LOGIN!"*) ok "GitHub authenticates the key as $BOT_LOGIN through the sessions' ssh" ;;
     *)
-      if grep -q 'agent refused operation' <<<"$session_output"; then
-        local key_name
-        key_name="$(printf '%s' "$BOT_KEY" | awk '{print $3}')"
-        err "the agent refused the sessions' ssh: the key's peers do not name the fork's clients under the sessions' root — taciturn key peers ${key_name:-<name>} -add 'path=$AGENT_FORK_GLOB/ssh' -add 'path=$AGENT_FORK_GLOB/ssh-keygen', then re-run"
-        exit 1
-      fi
       err "the sessions' ssh did not authenticate as $BOT_LOGIN: $session_output"; exit 1 ;;
   esac
 }

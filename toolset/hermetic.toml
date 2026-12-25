@@ -1,0 +1,124 @@
+schema = 1
+platforms = ["darwin/arm64", "linux/amd64", "linux/arm64", "windows/amd64", "windows/arm64"]
+cooldown = { "github:farcloser/*" = "0", "github:forkcloser/*" = "0", "github:packcloser/*" = "0" }
+
+[opt-out.tls-classical]
+"tmaproduction.blob.core.windows.net" = "it has no hybrid key exchange"
+
+[opt-out.tls-legacy]
+"api.github.com" = "it has neither a hybrid key exchange nor a long curve"
+"github.com" = "it has neither a hybrid key exchange nor a long curve"
+
+[system.darwin]
+awk = "/usr/bin/awk"
+bash = "/bin/bash"
+cmp = "/usr/bin/cmp"
+codesign = "/usr/bin/codesign"
+diff = "/usr/bin/diff"
+ditto = "/usr/bin/ditto"
+git = "/usr/bin/git"
+grep = "/usr/bin/grep"
+security = "/usr/bin/security"
+sed = "/usr/bin/sed"
+sh = "/bin/sh"
+xcode-select = "/usr/bin/xcode-select"
+xcrun = "/usr/bin/xcrun"
+
+[system.linux]
+awk = "/usr/bin/awk"
+bash = "/bin/bash"
+cmp = "/usr/bin/cmp"
+diff = "/usr/bin/diff"
+git = "/usr/bin/git"
+grep = "/usr/bin/grep"
+sed = "/usr/bin/sed"
+sh = "/bin/sh"
+
+[tools.gh-stack]
+source = "https://github.com/github/gh-stack/releases/download/{tag}/{os}-{arch}{exe}"
+version = "0.3.0"
+tag = "v{version}"
+unpack = "none"
+provides = { gh-stack = "{os}-{arch}{exe}" }
+
+[tools.gh-stack.authenticity.attestation]
+source = { repository = "github/gh-stack", id = 1151630728, owner-id = 9919, ref = "refs/tags/{tag}" }
+signer = { workflow = "github/gh-stack/.github/workflows/release.yml" }
+
+[tools.taciturn]
+source = "https://github.com/forkcloser/taciturn/releases/download/{tag}/taciturn_{version}_{os}_{arch}.tar.gz"
+version = "0.5.0"
+tag = "v{version}"
+unpack = "tar.gz"
+exclude = { "linux/amd64" = "taciturn is a macOS agent, for the Secure Enclave", "linux/arm64" = "taciturn is a macOS agent, for the Secure Enclave", "windows/amd64" = "taciturn is a macOS agent, for the Secure Enclave", "windows/arm64" = "taciturn is a macOS agent, for the Secure Enclave" }
+provides = { taciturn = "Taciturn.app/Contents/MacOS/taciturn" }
+
+[tools.taciturn.authenticity.attestation]
+source = { repository = "forkcloser/taciturn", id = 1416143644, owner-id = 312212628, ref = "refs/tags/{tag}" }
+signer = { workflow = "farcloser/limen/.github/workflows/limen-release-apple.yaml" }
+
+[tools.taciturn.authenticity.sigstore]
+bundle = "https://github.com/forkcloser/taciturn/releases/download/{tag}/checksums.txt.sigstore.json"
+checksums = "https://github.com/forkcloser/taciturn/releases/download/{tag}/checksums.txt"
+source = { repository = "forkcloser/taciturn", id = 1416143644, owner-id = 312212628, ref = "refs/tags/{tag}" }
+signer = { workflow = "farcloser/limen/.github/workflows/limen-release-apple.yaml" }
+
+[tools.limen]
+source = "https://github.com/farcloser/limen/releases/download/{tag}/limen_{version}_{os}_{arch}.tar.gz"
+version = "0.39.0-alpha.3"
+tag = "v{version}"
+unpack = "tar.gz"
+provides = { limen = "limen{exe}", limen-lint-go = "limen-lint-go{exe}" }
+
+[tools.limen.authenticity.attestation]
+source = { repository = "farcloser/limen", id = 1286433474, owner-id = 142760738, ref = "refs/tags/{tag}" }
+signer = { workflow = "farcloser/limen/.github/workflows/release.yaml" }
+
+[tools.limen.authenticity.sigstore]
+bundle = "https://github.com/farcloser/limen/releases/download/{tag}/checksums.txt.sigstore.json"
+checksums = "https://github.com/farcloser/limen/releases/download/{tag}/checksums.txt"
+source = { repository = "farcloser/limen", id = 1286433474, owner-id = 142760738, ref = "refs/tags/{tag}" }
+signer = { workflow = "farcloser/limen/.github/workflows/release.yaml" }
+
+[tools.cli]
+source = "https://github.com/cli/cli/releases/download/{tag}/gh_{version}_{os}_{arch}.{ext}"
+version = "2.108.0"
+tag = "v{version}"
+ext = { default = "zip", linux = "tar.gz" }
+provides = { gh = "gh_{version}_{os}_{arch}/bin/gh{exe}" }
+names.os = { darwin = "macOS" }
+unsealed = "gh is its user's client: their token, their editor, their pager"
+
+[tools.cli.authenticity.attestation]
+source = { repository = "cli/cli", id = 212613049, owner-id = 59704711, ref = "refs/heads/trunk" }
+signer = { workflow = "cli/cli/.github/workflows/deployment.yml" }
+
+[tools.cli.authenticity.release]
+repository = "cli/cli"
+id = 212613049
+owner-id = 59704711
+
+[tools.cli.platform."windows/amd64"]
+provides = { gh = "bin/gh.exe" }
+
+[tools.cli.platform."windows/arm64"]
+provides = { gh = "bin/gh.exe" }
+
+[tools.openssh]
+source = "https://github.com/packcloser/openssh/releases/download/{tag}/openssh_{version}_{os}_{arch}.tar.gz"
+version = "10.6.2.4"
+tag = "v{version}"
+unpack = "tar.gz"
+exclude = { "linux/amd64" = "packcloser/openssh is built for macOS, and the host has ssh", "linux/arm64" = "packcloser/openssh is built for macOS, and the host has ssh", "windows/amd64" = "packcloser/openssh is built for macOS, and Git for Windows has ssh", "windows/arm64" = "packcloser/openssh is built for macOS, and Git for Windows has ssh" }
+provides = { "openssh_{version}_{os}_{arch}/bin/ssh" = ["ssh"], "openssh_{version}_{os}_{arch}/bin/ssh-agent" = ["ssh-agent"], "openssh_{version}_{os}_{arch}/bin/ssh-add" = ["ssh-add"], "openssh_{version}_{os}_{arch}/bin/ssh-keygen" = ["ssh-keygen"], "openssh_{version}_{os}_{arch}/bin/ssh-keyscan" = ["ssh-keyscan"], "openssh_{version}_{os}_{arch}/bin/scp" = ["scp"], "openssh_{version}_{os}_{arch}/bin/sftp" = ["sftp"], "openssh_{version}_{os}_{arch}/bin/ssh-agent-install" = ["ssh-agent-install"], "openssh_{version}_{os}_{arch}/bin/sshd-install" = ["sshd-install"], "openssh_{version}_{os}_{arch}/bin/sshd-uninstall" = ["sshd-uninstall"] }
+unsealed = "ssh is its user's client: their agent, their configuration, their terminal"
+
+[tools.openssh.authenticity.attestation]
+source = { repository = "packcloser/openssh", id = 784679358, owner-id = 361740014, ref = "refs/tags/{tag}" }
+signer = { workflow = "farcloser/limen/.github/workflows/limen-release-apple.yaml" }
+
+[tools.openssh.authenticity.sigstore]
+bundle = "https://github.com/packcloser/openssh/releases/download/{tag}/checksums.txt.sigstore.json"
+checksums = "https://github.com/packcloser/openssh/releases/download/{tag}/checksums.txt"
+source = { repository = "packcloser/openssh", id = 784679358, owner-id = 361740014, ref = "refs/tags/{tag}" }
+signer = { workflow = "farcloser/limen/.github/workflows/limen-release-apple.yaml" }

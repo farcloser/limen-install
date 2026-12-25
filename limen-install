@@ -1,62 +1,69 @@
 #!/usr/bin/env bash
 #
-# limen-install — set up / update a dev machine's toolset: hermetic, the
-# toolset's own aqua (forkcloser/hermetic), in a root of its own, and through
-# it limen, the project scaffolder, plus on macOS/arm64 the OpenSSH fork and
-# taciturn. The pins live in the root, written below — no separate config
-# repo, no fetch. (GITHUB_TOKEN is honored when set: API rate limits.)
+# limen-install — set up / update a dev machine's toolset: hermetic
+# (forkcloser/hermetic), and through it the machine's own tools, the global
+# manifest this repository carries in toolset/: limen, the project scaffolder,
+# gh and gh-stack, and on macOS/arm64 the OpenSSH package and taciturn. The
+# pins and their lock are files beside this script — no separate config repo.
 #
-# Per-project setup is separate: `hermetic policy allow && hermetic i -l`
-# inside a repo. A shell's own aqua, if it has one, is untouched: nothing of
-# the toolset is exported into the shell beyond one PATH entry.
+# Per-project setup is separate: `hermetic allow` inside a repository.
 
 set -euo pipefail
 
-# The root: HERMETIC_ROOT_DIR, or the binary's own default for the platform,
-# which is primordium's data directory for the name. Kept in UNEXPANDED form:
-# this exact text goes into the shell rc, so the rc keeps tracking $HOME and
-# XDG_DATA_HOME at shell startup (and survives dotfile syncs across machines)
-# instead of freezing today's absolute paths. The script evaluates it for its
-# own use. On Windows (git-bash) the binary roots at %LOCALAPPDATA%, which
-# git-bash inherits, so the expression follows the variable wherever it points,
-# and names the result as git-bash does: %LOCALAPPDATA% is a Windows path, and
-# in PATH the colon of its drive ends an entry, leaving a path with no drive
-# that only resolves while the shell stands on that one.
+# The script's own files: toolset/, the machine's manifest and its lock.
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+readonly HERE
+readonly TOOLSET="$HERE/toolset"
+
+# Two directories go on PATH, and both are kept in UNEXPANDED form: this exact
+# text goes into the shell rc, so the rc keeps tracking $HOME and XDG_DATA_HOME
+# at shell startup (and survives dotfile syncs across machines) instead of
+# freezing today's absolute paths. The script evaluates them for its own use.
+#
+# LINKS is hermetic's: the bin of its root, where it links every name of the
+# toolset, under $HERMETIC_HOME or the platform's data directory for the name.
+# The root's bin is hermetic's alone (`hermetic setup` remakes every link in
+# it), so the two programs this script installs, hermetic and the launcher that
+# ships beside it, live in PROGRAMS, a directory of this script's.
+#
+# On Windows (git-bash) the roots are Windows paths, which git-bash inherits:
+# the expressions name them as git-bash does, since in PATH the colon of a
+# drive ends an entry, leaving a path with no drive that only resolves while
+# the shell stands on that one.
 case "$OSTYPE" in
   msys*|cygwin*)
     # shellcheck disable=SC2016
-    ROOT_EXPR='$(cygpath -u "${HERMETIC_ROOT_DIR:-${LOCALAPPDATA:-$HOME/AppData/Local}/hermetic}")' ;;
+    LINKS_EXPR='$(cygpath -u "${HERMETIC_HOME:-${LOCALAPPDATA:-$HOME/AppData/Local}/hermetic}")/bin'
+    # shellcheck disable=SC2016
+    OWN_EXPR='$(cygpath -u "${LOCALAPPDATA:-$HOME/AppData/Local}/limen-install")' ;;
   darwin*)
     # shellcheck disable=SC2016
-    ROOT_EXPR='${HERMETIC_ROOT_DIR:-$HOME/Library/Application Support/hermetic}' ;;
+    LINKS_EXPR='${HERMETIC_HOME:-$HOME/Library/Application Support/hermetic}/bin'
+    # shellcheck disable=SC2016
+    OWN_EXPR='${XDG_DATA_HOME:-$HOME/.local/share}/limen-install' ;;
   *)
     # shellcheck disable=SC2016
-    ROOT_EXPR='${HERMETIC_ROOT_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/hermetic}' ;;
+    LINKS_EXPR='${HERMETIC_HOME:-${XDG_DATA_HOME:-$HOME/.local/share}/hermetic}/bin'
+    # shellcheck disable=SC2016
+    OWN_EXPR='${XDG_DATA_HOME:-$HOME/.local/share}/limen-install' ;;
 esac
-readonly ROOT_EXPR
-ROOT="$(eval "echo \"$ROOT_EXPR\"")"
-readonly ROOT
-# The preset is remembered: when set, the rc and the nightly runner carry the
-# actual custom path, since the default expression would point elsewhere. As
-# the root reads it: the same text, but on Windows, where it is git-bash's
-# name for it.
-HERMETIC_ROOT_DIR_PRESET="${HERMETIC_ROOT_DIR:+$ROOT}"
-readonly HERMETIC_ROOT_DIR_PRESET
-# Where the next pins are written and their checksums computed, before any
-# of them is moved into the root: under it, so that the move is a rename.
-readonly STAGE="$ROOT/.pins"
-# One run on a root at a time: a directory, made by the run that holds it,
+readonly LINKS_EXPR OWN_EXPR
+LINKS="$(eval "echo \"$LINKS_EXPR\"")"
+OWN="$(eval "echo \"$OWN_EXPR\"")"
+readonly LINKS OWN
+readonly PROGRAMS_EXPR="$OWN_EXPR/bin"
+readonly PROGRAMS="$OWN/bin"
+# One run on a machine at a time: a directory, made by the run that holds it,
 # with its process id inside.
-readonly LOCK="$ROOT/.lock"
+readonly LOCK="$OWN/lock"
 
 # Every tool this script runs is the system's, for the whole run. On a machine
 # that already has the toolset, cat, mkdir, mktemp, rm, curl and the rest of
-# coreutils on PATH may be a project's shims, and a shim parses its config
-# before it runs anything: `cat > file <<YAML` truncates the file before cat
-# starts. The root's bin comes next, for `hermetic` and, once installed,
-# `limen`. The root's bin has a space in it on macOS: quoted wherever it is
-# spliced.
-PATH="/usr/bin:/bin:/usr/sbin:/sbin:$ROOT/bin:$PATH"
+# coreutils on PATH may be a project's links, and a link runs nothing before
+# hermetic has read its project. The script's programs come next, then the
+# toolset's names. The root's bin has a space in it on macOS: quoted wherever
+# it is spliced.
+PATH="/usr/bin:/bin:/usr/sbin:/sbin:$PROGRAMS:$LINKS:$PATH"
 export PATH
 
 # The version is Renovate-managed (see renovate.json); the sha256 is of the
@@ -65,20 +72,19 @@ export PATH
 # One digest covers every platform: the asset is verified against
 # checksums.txt, and checksums.txt against this.
 # renovate: depName=forkcloser/hermetic
-readonly HERMETIC_VERSION="v0.2.3"
-readonly HERMETIC_CHECKSUMS_SHA256="c7eb09712dc3d756bead96ae1286b53de275134d0012601ef37f57ec793f9431"
+readonly HERMETIC_VERSION="v0.3.0-alpha.8"
+readonly HERMETIC_CHECKSUMS_SHA256="225085b2e2387fc37c16fba385c55c9640b5351eea94e000aa50f3792a3d9693"
 
 SHELL_CHANGED=0   # set to 1 if we modify the shell rc (→ advise opening a new shell)
 
 # The nightly update job, macOS only for now: a launchd agent that fetches the
 # latest release of this script over https and runs it. The runner lives under
 # XDG data, the agent's plist and log where launchd and Console look. Under
-# launchd the rc is never sourced, so the runner exports a preset root itself,
+# launchd the rc is never sourced, so the runner exports a named root itself,
 # and LIMEN_INSTALL_NIGHTLY tells this script it is that run.
 readonly NIGHTLY_LABEL="world.farcloser.limen-install"
 readonly NIGHTLY_HOUR=4 NIGHTLY_MINUTE=17
-NIGHTLY_RUNNER="${XDG_DATA_HOME:-$HOME/.local/share}/limen-install/nightly"
-readonly NIGHTLY_RUNNER
+readonly NIGHTLY_RUNNER="$OWN/nightly"
 # The release the nightly job last ran, kept beside its runner.
 readonly NIGHTLY_LAST="${NIGHTLY_RUNNER%/*}/last-release"
 # How the nightly job's last run ended, one line the runner writes however it
@@ -115,14 +121,14 @@ sh_quote() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"; }
 # xml_escape <text>: the text as the content of an XML element.
 xml_escape() { printf '%s' "$1" | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g'; }
 
-# A hand run and the nightly run both rewrite the root's pins and install
-# into its store; two at once interleave. The second one stops and says who
-# holds the root. A lock whose holder is gone (killed, or the machine went
-# down under it) is taken over; one with no process id yet is given a second
-# to write it.
+# A hand run and the nightly run both rewrite the machine's manifest and
+# install into its store; two at once interleave. The second one stops and
+# says who holds the machine. A lock whose holder is gone (killed, or the
+# machine went down under it) is taken over; one with no process id yet is
+# given a second to write it.
 take_lock() {
   local holder
-  mkdir -p "$ROOT"
+  mkdir -p "$OWN"
   if ! mkdir "$LOCK" 2>/dev/null; then
     holder="$(cat "$LOCK/pid" 2>/dev/null || true)"
     if [ -z "$holder" ]; then
@@ -132,12 +138,12 @@ take_lock() {
     if [ -n "$holder" ] && kill -0 "$holder" 2>/dev/null; then
       # The directory is named: the process id of a run that was killed
       # comes round to another program, which then holds every later run.
-      err "another limen-install is running on $ROOT (process $holder): run this again when it has ended; if that process is not one, remove $LOCK"
+      err "another limen-install is running (process $holder): run this again when it has ended; if that process is not one, remove $LOCK"
       exit 1
     fi
     rm -rf "$LOCK"
     if ! mkdir "$LOCK" 2>/dev/null; then
-      err "another limen-install took $ROOT just now: run this again when it has ended"
+      err "another limen-install started just now: run this again when it has ended"
       exit 1
     fi
   fi
@@ -177,20 +183,30 @@ hermetic_asset() {
   echo "hermetic_${HERMETIC_VERSION#v}_${os}_${arch}.tar.gz"
 }
 
-hermetic_bin() {
-  if is_windows; then echo "$ROOT/bin/hermetic.exe"; else echo "$ROOT/bin/hermetic"; fi
+# The two programs of a release, as the archive names them.
+programs() {
+  if is_windows; then echo hermetic.exe hermetic-launch.exe; else echo hermetic hermetic-launch; fi
 }
 
-# The binary, at the pinned version, under the pinned checksums.txt: a re-run
-# moves an installed one to the pin — without this the version would stay
-# frozen at whatever the machine got first (this script is the update path
-# too). GitHub's build provenance is verified as well where gh is installed
-# and signed in; the checksum chain is the guard everywhere.
+hermetic_bin() {
+  if is_windows; then echo "$PROGRAMS/hermetic.exe"; else echo "$PROGRAMS/hermetic"; fi
+}
+
+# hermetic and its launcher, at the pinned version, under the pinned
+# checksums.txt: a re-run moves installed ones to the pin — without this the
+# version would stay frozen at whatever the machine got first (this script is
+# the update path too). GitHub's build provenance is verified as well where gh
+# is installed and signed in; the checksum chain is the guard everywhere.
+# The launcher has no version to ask: it came with the hermetic beside it, and
+# the two are replaced together.
 install_hermetic() {
-  local bin asset
+  local bin asset name present=1
   bin="$(hermetic_bin)"
   asset="$(hermetic_asset)"
-  if [ -x "$bin" ] && [ "$("$bin" version 2>/dev/null || true)" = "${HERMETIC_VERSION#v}" ]; then
+  for name in $(programs); do
+    [ -x "$PROGRAMS/$name" ] || present=0
+  done
+  if [ "$present" = 1 ] && [ "$("$bin" version 2>/dev/null || true)" = "$HERMETIC_VERSION" ]; then
     ok "hermetic ${HERMETIC_VERSION}"
     return
   fi
@@ -222,21 +238,22 @@ install_hermetic() {
   else
     ok "hermetic ${HERMETIC_VERSION}: checksum verified (gh not signed in: no attestation check)"
   fi
-  tar -xzf "$t/$asset" -C "$t" "${bin##*/}"
-  mkdir -p "$ROOT/bin"
-  # Replaced by renaming the old one aside and moving the new in: a symlink
-  # to the name survives; a hard link (Windows) and a running dispatch hold
-  # the old file, so it is set aside, not overwritten, and the install below
-  # recreates every link whose identity moved. The old file goes when nothing
-  # holds it any more.
-  if [ -e "$bin" ]; then
-    mv -f "$bin" "$bin.old"
-  fi
-  mv -f "$t/${bin##*/}" "$bin"
-  chmod 755 "$bin"
-  rm -f "$bin.old" 2>/dev/null || true
+  # shellcheck disable=SC2046 # two names, no space in either
+  tar -xzf "$t/$asset" -C "$t" $(programs)
+  mkdir -p "$PROGRAMS"
+  # Replaced by renaming the old one aside and moving the new in: a running
+  # hermetic holds the old file on Windows, so it is set aside, not
+  # overwritten. The old file goes when nothing holds it any more.
+  for name in $(programs); do
+    if [ -e "$PROGRAMS/$name" ]; then
+      mv -f "$PROGRAMS/$name" "$PROGRAMS/$name.old"
+    fi
+    mv -f "$t/$name" "$PROGRAMS/$name"
+    chmod 755 "$PROGRAMS/$name"
+    rm -f "$PROGRAMS/$name.old" 2>/dev/null || true
+  done
   rm -rf "$t"
-  ok "hermetic ${HERMETIC_VERSION} installed: $bin"
+  ok "hermetic ${HERMETIC_VERSION} installed: $PROGRAMS"
 }
 
 shell_rc() {
@@ -255,7 +272,7 @@ shell_rc() {
 preflight_writes() {
   local rc p dir probe
   rc="$(shell_rc)"
-  set -- "$ROOT/bin" "${rc%/*}"
+  set -- "$PROGRAMS" "${LINKS%/bin}" "${rc%/*}"
   if is_macos; then
     set -- "$@" "${NIGHTLY_RUNNER%/*}" "${NIGHTLY_PLIST%/*}" "${NIGHTLY_LOG%/*}"
   fi
@@ -271,33 +288,19 @@ preflight_writes() {
   done
 }
 
-# One rc line: the root's bin on PATH. Default root → the unexpanded
-# expression (the rc stays $HOME/XDG relative); preset HERMETIC_ROOT_DIR →
-# the actual custom path. Appended last, so it comes first on PATH, ahead of
-# an aqua bin a previous installer put there.
+# One rc line: the toolset's names and this script's programs on PATH, as
+# unexpanded expressions (the rc stays $HOME/XDG relative). A root named with
+# HERMETIC_HOME is the human's own variable, set where the rc line can read
+# it: the expression follows it. Appended last, so the two come first on PATH.
 ensure_shell_config() {
-  local rc path_value path_word
+  local rc line
   rc="$(shell_rc)"
-  # The default root is an expression the shell expands at startup, so it
-  # goes inside double quotes; a preset root is a path as it is, and goes in
-  # as a quoted word, since it may hold what double quotes would expand.
-  path_value="$ROOT_EXPR/bin"
-  path_word="\"$path_value:\$PATH\""
-  if [ -n "$HERMETIC_ROOT_DIR_PRESET" ]; then
-    path_value="$HERMETIC_ROOT_DIR_PRESET/bin"
-    path_word="$(sh_quote "$path_value"):\"\$PATH\""
-  fi
+  line="export PATH=\"$LINKS_EXPR:$PROGRAMS_EXPR:\$PATH\""
   # Guard with the exact literal we write (grep -F): a looser hand-written
   # pattern silently never matches and the line gets re-appended on every run.
-  # The path as it is covers the line an earlier version wrote for it.
-  if ! grep -qF -e "$path_value" -e "$path_word" "$rc" 2>/dev/null; then
-    printf '\n# hermetic\nexport PATH=%s\n' "$path_word" >> "$rc"
+  if ! grep -qxF -e "$line" "$rc" 2>/dev/null; then
+    printf '\n# hermetic\n%s\n' "$line" >> "$rc"
     SHELL_CHANGED=1
-  fi
-  # The previous installer's three lines are the human's to remove (the
-  # migration list in forkcloser/hermetic's docs/design.md); said once.
-  if grep -qE 'aquaproj-aqua}?/bin|AQUA_GLOBAL_CONFIG=|AQUA_POLICY_CONFIG=' "$rc" 2>/dev/null; then
-    log "$rc still carries the previous installer's aqua lines (the # aqua PATH entry, AQUA_GLOBAL_CONFIG, AQUA_POLICY_CONFIG): remove them; the toolset no longer reads them"
   fi
 }
 
@@ -310,276 +313,68 @@ put() {  # $1=target, the content on stdin
   mv -f "$staged" "$1"
 }
 
-# The next pins, staged: nothing in the root changes here. A stage a killed
-# run left is the first thing removed.
-stage_pins() {
-  mkdir -p "$ROOT"
-  rm -rf "$STAGE"
-  mkdir "$STAGE"
-  write_config "$STAGE"
+# A directory of hermetic's root, by the name `hermetic root` gives it
+# (config, data, state, cache), as this shell names a path.
+root_dir() {  # $1=name
+  local dir
+  dir="$("$(hermetic_bin)" root | awk -F '\t' -v name="$1" '$1 == name {print $2}')"
+  [ -n "$dir" ] || { err "hermetic root names no $1 directory"; exit 1; }
+  if is_windows; then dir="$(cygpath -u "$dir")"; fi
+  printf '%s\n' "$dir"
 }
 
-# This script's pins, written to a directory: the stage of a run, or the
-# scratch --status compares the root with.
-#
-# Renovate bumps the pins below, grouped with aqua.yaml's — do not hand-edit
-# them out of step.
-write_config() {  # $1=directory
-  cat > "$1/hermetic.yaml" <<'YAML'
----
-# The toolset's pins: limen, the project scaffolder, gh, which limen's github
-# subcommands run, gh-stack, the gh extension a native stack is made with,
-# OpenSSH with security keys built in, and taciturn, the Secure Enclave
-# ssh-agent. hermetic's global config, read from its root.
-# Written by limen-install; edits are overwritten on the next run.
-checksum:
-  enabled: true
-  require_checksum: true
-registries:
-  - name: farcloser
-    type: local
-    path: registry.yaml
-packages:
-  - name: farcloser/limen@v0.38.0 # renovate: depName=farcloser/limen
-    registry: farcloser
-  - name: cli/cli@v2.108.0 # renovate: depName=cli/cli
-    registry: farcloser
-  - name: github/gh-stack@v0.3.0 # renovate: depName=github/gh-stack
-    registry: farcloser
-  - name: packcloser/openssh@v10.6.2.4 # renovate: depName=packcloser/openssh
-    registry: farcloser
-  - name: forkcloser/taciturn@v0.5.0 # renovate: depName=forkcloser/taciturn
-    registry: farcloser
-YAML
-
-  # The registry entry mirrors what goreleaser publishes: per-platform tar.gz
-  # archives named limen_<version>_<os>_<arch>.tar.gz plus a checksums.txt that
-  # the checksums are pinned from (see update-checksum below).
-  cat > "$1/registry.yaml" <<'YAML'
----
-# Written by limen-install; edits are overwritten on the next run.
-packages:
-  - type: github_release
-    repo_owner: farcloser
-    repo_name: limen
-    description: Verify a repository against Farcloser engineering rules
-    asset: limen_{{trimV .Version}}_{{.OS}}_{{.Arch}}.tar.gz
-    format: tar.gz
-    files:
-      - name: limen
-    checksum:
-      type: github_release
-      asset: checksums.txt
-      algorithm: sha256
-      # Signature doctrine: verify whenever upstream publishes. The release
-      # signs checksums.txt keyless from CI; the identity is the release
-      # workflow at the exact tag, so a bundle signed by anything else fails.
-      cosign:
-        bundle:
-          type: github_release
-          asset: checksums.txt.sigstore.json
-        opts:
-          - --certificate-identity
-          - https://github.com/farcloser/limen/.github/workflows/release.yaml@refs/tags/{{.Version}}
-          - --certificate-oidc-issuer
-          - https://token.actions.githubusercontent.com
-    supported_envs:
-      - darwin
-      - linux
-      - windows
-  # gh, which limen's github subcommands and bootstrap's update-App steps run
-  # from wherever limen is invoked: inside a project the project's own pin
-  # answers, everywhere else this one. The entry is the aqua registry's
-  # current block for cli/cli: zip archives, with macOS in the darwin name
-  # and tar.gz on linux, the binary under a versioned directory and gh.exe at
-  # the archive root on windows; the release ships gh_<version>_checksums.txt
-  # and attests every asset from its deployment workflow.
-  - type: github_release
-    repo_owner: cli
-    repo_name: cli
-    description: GitHub's official command line tool
-    asset: gh_{{trimV .Version}}_{{.OS}}_{{.Arch}}.{{.Format}}
-    format: zip
-    files:
-      - name: gh
-        src: gh_{{trimV .Version}}_{{.OS}}_{{.Arch}}/bin/gh
-    overrides:
-      - goos: linux
-        format: tar.gz
-      - goos: windows
-        files:
-          - name: gh
-            src: bin/gh.exe
-    replacements:
-      darwin: macOS
-    checksum:
-      type: github_release
-      asset: gh_{{trimV .Version}}_checksums.txt
-      algorithm: sha256
-    github_artifact_attestations:
-      signer_workflow: cli/cli/.github/workflows/deployment.yml
-    supported_envs:
-      - darwin
-      - linux
-      - windows
-  # gh-stack, GitHub's extension for stacked pull requests, which gh runs as
-  # `gh stack`. A pin here and not an extension gh installs: gh's installer
-  # pins nothing by digest and re-signs the binary it fetches on macOS, which
-  # then matches no attestation. The entry is the aqua registry's block for
-  # github/gh-stack: one raw binary a platform, named <os>-<arch>, attested
-  # by the repository's release workflow. The release ships no checksums
-  # file: the checksum recorded is the digest of the asset as fetched, and
-  # the attestation is what vouches for the bytes.
-  # limen-install-agent links it where a session's gh looks for extensions.
-  - type: github_release
-    repo_owner: github
-    repo_name: gh-stack
-    description: Stacked pull requests, a gh extension (github/gh-stack)
-    asset: "{{.OS}}-{{.Arch}}"
-    format: raw
-    github_artifact_attestations:
-      signer_workflow: github/gh-stack/.github/workflows/release.yml
-    supported_envs:
-      - darwin
-      - linux
-      - windows
-  # OpenSSH with security keys built in, relocatable, darwin/arm64 only: the
-  # package is skipped elsewhere. The entry is the one packcloser/openssh's
-  # README carries; the release attests every asset and ships checksums.txt.
-  # The release is made by limen's Apple release lane, a reusable workflow,
-  # and the attestation's signer is the called workflow, not openssh's own.
-  # The releases before v10.6.2.2 were cut under forkcloser/openssh and verify
-  # nowhere since the repository moved: GitHub answers a repository-scoped
-  # attestation lookup with 404 after a transfer.
-  - type: github_release
-    repo_owner: packcloser
-    repo_name: openssh
-    description: OpenSSH with security keys built in, relocatable, darwin/arm64 (packcloser/openssh)
-    asset: openssh_{{trimV .Version}}_{{.OS}}_{{.Arch}}.tar.gz
-    format: tar.gz
-    files:
-      - name: ssh
-        src: openssh_{{trimV .Version}}_{{.OS}}_{{.Arch}}/bin/ssh
-      - name: ssh-agent
-        src: openssh_{{trimV .Version}}_{{.OS}}_{{.Arch}}/bin/ssh-agent
-      - name: ssh-add
-        src: openssh_{{trimV .Version}}_{{.OS}}_{{.Arch}}/bin/ssh-add
-      - name: ssh-keygen
-        src: openssh_{{trimV .Version}}_{{.OS}}_{{.Arch}}/bin/ssh-keygen
-      - name: ssh-keyscan
-        src: openssh_{{trimV .Version}}_{{.OS}}_{{.Arch}}/bin/ssh-keyscan
-      - name: scp
-        src: openssh_{{trimV .Version}}_{{.OS}}_{{.Arch}}/bin/scp
-      - name: sftp
-        src: openssh_{{trimV .Version}}_{{.OS}}_{{.Arch}}/bin/sftp
-      - name: ssh-agent-install
-        src: openssh_{{trimV .Version}}_{{.OS}}_{{.Arch}}/bin/ssh-agent-install
-      - name: sshd-install
-        src: openssh_{{trimV .Version}}_{{.OS}}_{{.Arch}}/bin/sshd-install
-      - name: sshd-uninstall
-        src: openssh_{{trimV .Version}}_{{.OS}}_{{.Arch}}/bin/sshd-uninstall
-    checksum:
-      type: github_release
-      asset: checksums.txt
-      algorithm: sha256
-    github_artifact_attestations:
-      signer_workflow: farcloser/limen/.github/workflows/limen-release-apple.yaml
-    supported_envs:
-      - darwin/arm64
-  # taciturn, the ssh-agent for Secure Enclave keys the sessions sign and push
-  # through, darwin/arm64 only. From v0.2.0 the archive carries Taciturn.app
-  # and nothing else: the kernel refuses the binary's keychain entitlements
-  # outside its signed bundle, so the binary lives inside it, and the agent
-  # itself resolves that path when it installs its LaunchAgent. The v0.1
-  # archives had the binary at the root. The release attests the asset and
-  # ships checksums.txt. From v0.4.0 the release is made by limen's Apple
-  # release lane, a reusable workflow, and the attestation's signer is the
-  # called workflow, not taciturn's own (gh attestation verify's rule for a
-  # reusable workflow); the earlier releases were signed by taciturn's.
-  - type: github_release
-    repo_owner: forkcloser
-    repo_name: taciturn
-    description: ssh-agent for Secure Enclave keys, with per-key policy (forkcloser/taciturn)
-    asset: taciturn_{{trimV .Version}}_{{.OS}}_{{.Arch}}.tar.gz
-    format: tar.gz
-    files:
-      - name: taciturn
-        src: Taciturn.app/Contents/MacOS/taciturn
-    # version_overrides is consulted only when the entry itself carries a
-    # version_constraint; without this line every version takes the fields
-    # above. An override sets only the fields it names.
-    version_constraint: semver(">= 0.4.0")
-    version_overrides:
-      - version_constraint: semver(">= 0.2.0, < 0.4.0")
-        github_artifact_attestations:
-          signer_workflow: forkcloser/taciturn/.github/workflows/release.yaml
-      - version_constraint: semver("< 0.2.0")
-        files:
-          - name: taciturn
-        github_artifact_attestations:
-          signer_workflow: forkcloser/taciturn/.github/workflows/release.yaml
-    checksum:
-      type: github_release
-      asset: checksums.txt
-      algorithm: sha256
-    github_artifact_attestations:
-      signer_workflow: farcloser/limen/.github/workflows/limen-release-apple.yaml
-    supported_envs:
-      - darwin/arm64
-YAML
-
-  # Not under its own name: hermetic takes a policy.yaml beside the config it
-  # is given for a project's policy, to be allowed before it counts.
-  cat > "$1/root-policy.yaml" <<'YAML'
----
-# Written by limen-install; edits are overwritten on the next run.
-registries:
-  - name: farcloser
-    type: local
-    path: registry.yaml
-packages:
-  - registry: farcloser
-YAML
-
-}
-
-# The toolset into the root's store, and the links into the root's bin. The
-# config is named outright with -c: hermetic's own walk looks for a project's
-# .hermetic/hermetic.yaml, never for this file, and update-checksum without
-# a named config writes nothing. --log-level warn: the install lines are
-# noise on a nightly log; a failure is still printed and ends the run.
-#
-# The root is read while this runs (the sessions' tool root links to its pin
-# files, limen-install-agent), so it never holds pins without their
-# checksums. update-checksum writes aqua-checksums.json beside the config it
-# is given, over the file itself and after its downloads: it runs on the
-# stage, first without --prune, which gives the checksums of the old pins
-# and the new ones together. Those go in before the pins and are pruned
-# after, and each file goes in by a rename.
+# The machine's manifest and its lock, toolset/ as this repository carries it,
+# into the root's configuration directory, then the toolset into the root's
+# store and its names into the root's bin. The lock was resolved where the
+# manifest was changed: nothing is resolved here, and a lock that does not
+# answer its manifest ends the run. Each file goes in by a rename.
 install_tools() {
-  local h; h="$(hermetic_bin)"
-  if [ -f "$ROOT/aqua-checksums.json" ]; then
-    cp "$ROOT/aqua-checksums.json" "$STAGE/aqua-checksums.json"
-  fi
-  "$h" --log-level warn -c "$STAGE/hermetic.yaml" update-checksum
-  put "$ROOT/aqua-checksums.json" < "$STAGE/aqua-checksums.json"
-  put "$ROOT/registry.yaml" < "$STAGE/registry.yaml"
-  put "$ROOT/policy.yaml" < "$STAGE/root-policy.yaml"
-  put "$ROOT/hermetic.yaml" < "$STAGE/hermetic.yaml"
-  ok "toolset pins written: ${ROOT} (hermetic.yaml, registry.yaml, policy.yaml, aqua-checksums.json)"
-  "$h" --log-level warn -c "$STAGE/hermetic.yaml" update-checksum --prune
-  put "$ROOT/aqua-checksums.json" < "$STAGE/aqua-checksums.json"
-  rm -rf "$STAGE"
-  "$h" --log-level warn -c "$ROOT/hermetic.yaml" install -a
+  local h config
+  h="$(hermetic_bin)"
+  # Said by hermetic itself, in full, before anything is written: a root it
+  # refuses (one an earlier hermetic kept its files in) comes with the command
+  # that removes it.
+  "$h" root > /dev/null
+  [ "$(root_dir data)/bin" = "$LINKS" ] \
+    || { err "hermetic links its names in $(root_dir data)/bin, and this script puts $LINKS on PATH"; exit 1; }
+  config="$(root_dir config)"
+  mkdir -p "$config"
+  put "$config/hermetic.lock" < "$TOOLSET/hermetic.lock"
+  put "$config/hermetic.toml" < "$TOOLSET/hermetic.toml"
+  ok "toolset manifest written: $config (hermetic.toml, hermetic.lock)"
+  "$h" install --global
+  "$h" setup > /dev/null
   ok "scaffolder ready: $(limen version 2>/dev/null || echo 'open a new shell, then run: limen version')"
 }
 
-# Where a toolset package lives, for the launchd steps below: hermetic
-# resolves the name from the root's pins wherever it runs.
-toolset_which() { "$(hermetic_bin)" which "$1" 2>/dev/null; }
+# The sessions' root, when limen-install-agent made one on this machine: a
+# root of its own, named in $OWN/sessions-root, with its own copy of the
+# manifest and its own store. It moves with the machine's, here, or it stays on
+# the toolset of the day that script last ran. A session types a name through
+# the machine's links, so the ones `hermetic install` leaves in this root need
+# no step of their own. A root that is no longer there is nobody's to bring
+# along.
+refresh_sessions_root() {
+  local h root
+  h="$(hermetic_bin)"
+  root="$(cat "$OWN/sessions-root" 2>/dev/null || true)"
+  [ -n "$root" ] || return 0
+  if [ ! -d "$root" ]; then
+    log "sessions' root: $root is gone; nothing brought along (remove $OWN/sessions-root to stop this line)"
+    return 0
+  fi
+  put "$root/hermetic.lock" < "$TOOLSET/hermetic.lock"
+  put "$root/hermetic.toml" < "$TOOLSET/hermetic.toml"
+  HERMETIC_HOME="$root" "$h" install --global
+  ok "sessions' root: $root holds the toolset"
+}
 
-# The ssh-agent launchd agent runs the package by its real path (launchd has
-# no shim to resolve), so an upgrade would leave it on the old binary, whose
+# Where a toolset package lives, for the launchd steps below: the file a name
+# of the machine's manifest runs, whatever project this run stands in.
+toolset_which() { "$(hermetic_bin)" which --global "$1" 2>/dev/null; }
+
+# The ssh-agent launchd agent runs the package by its real path (launchd
+# resolves no link), so an upgrade would leave it on the old binary, whose
 # sk-helper then fails every signature. On macOS the agent is part of the
 # toolset: when the loaded agent is not the pinned package — none loaded, an
 # older one, a hand-unpacked one — the package's ssh-agent-install boots the
@@ -607,7 +402,7 @@ refresh_ssh_agent() {
   log "ssh-agent: $SSH_AGENT_LABEL ${running:+runs $running, }${running:-not loaded; }installing the pinned package's agent"
   # Not fatal: ssh-agent-install ends in a launchctl bootstrap, which a session
   # without the GUI domain (ssh) cannot do; said, and the run ends red.
-  if ssh-agent-install; then
+  if "$pkg/bin/ssh-agent-install"; then
     ok "ssh-agent: $SSH_AGENT_LABEL runs the pinned package"
   else
     err "ssh-agent: ssh-agent-install failed — from a logged-in terminal, run limen-install again"
@@ -645,7 +440,7 @@ refresh_sshd() {
     return 0
   fi
   log "sshd: $SSHD_LABEL runs $program, the pin is $pkg: moving the server onto it"
-  if sshd-install; then
+  if "$pkg/bin/sshd-install"; then
     ok "sshd: $SSHD_LABEL runs the pinned package"
   else
     err "sshd: sshd-install failed — from a logged-in terminal, run limen-install again"
@@ -682,7 +477,7 @@ refresh_taciturn() {
     return 0
   fi
   log "taciturn: $TACITURN_LABEL runs $program, the pin is $pkg: moving the agent onto it"
-  if taciturn install; then
+  if "$pkg/taciturn" install; then
     ok "taciturn: $TACITURN_LABEL runs the pinned package"
   else
     err "taciturn: taciturn install failed — from a logged-in terminal, run limen-install again"
@@ -702,11 +497,11 @@ install_nightly() {
 
   mkdir -p "${NIGHTLY_RUNNER%/*}" "${NIGHTLY_PLIST%/*}" "${NIGHTLY_LOG%/*}"
 
-  # A preset root travels into the runner, since launchd sources no rc; the
-  # default root is the binary's own and needs no variable.
+  # A named root travels into the runner, since launchd sources no rc; the
+  # default root is hermetic's own and needs no variable.
   local root_export="" log_word last_word ended_word
-  if [ -n "$HERMETIC_ROOT_DIR_PRESET" ]; then
-    root_export="export HERMETIC_ROOT_DIR=$(sh_quote "$HERMETIC_ROOT_DIR_PRESET")"
+  if [ -n "${HERMETIC_HOME:-}" ]; then
+    root_export="export HERMETIC_HOME=$(sh_quote "$HERMETIC_HOME")"
   fi
   log_word="$(sh_quote "$NIGHTLY_LOG")"
   ended_word="$(sh_quote "$NIGHTLY_ENDED")"
@@ -773,15 +568,17 @@ accept() {
 }
 accept "\$tag" "\$last" || exit 1
 t=\$(mktemp -d "\${TMPDIR:-/tmp}/limen-install.XXXXXX")
-# The tag by its full name: a branch may carry a release's name, and takes
-# no admin to push.
-curl --proto '=https' --tlsv1.2 -fsSL --connect-timeout 20 --max-time 120 \
-  --retry 5 --retry-delay 3 --retry-all-errors -o "\$t/limen-install" \
-  "https://raw.githubusercontent.com/farcloser/limen-install/refs/tags/\$tag/limen-install"
+# The script and the manifest it installs, with its lock. The tag by its full
+# name: a branch may carry a release's name, and takes no admin to push.
+mkdir "\$t/toolset"
+for file in limen-install toolset/hermetic.toml toolset/hermetic.lock; do
+  curl --proto '=https' --tlsv1.2 -fsSL --connect-timeout 20 --max-time 120 \
+    --retry 5 --retry-delay 3 --retry-all-errors -o "\$t/\$file" \
+    "https://raw.githubusercontent.com/farcloser/limen-install/refs/tags/\$tag/\$file"
+done
 echo "limen-install nightly: \$(date -u +%Y-%m-%dT%H:%M:%SZ) running \$tag"
-# An hour for the whole run, enforced from outside it: the installer's own
-# downloads are bounded, hermetic's are not, and launchd does not start this
-# job again while an earlier run of it is still there. The alarm outlives the
+# An hour for the whole run, enforced from outside it: launchd does not start
+# this job again while an earlier run of it is still there. The alarm outlives the
 # exec and ends bash where it stands; launchd ends what bash had started.
 if command -v perl >/dev/null 2>&1; then
   perl -e 'alarm shift; exec @ARGV or die "exec: \$!\\n"' 3600 bash "\$t/limen-install"
@@ -855,26 +652,28 @@ PLIST
 # it, and how the nightly job's last run ended. Reads, writes nothing in the
 # root, and ends 1 when there is something to look at.
 status() {
-  local bad=0 scratch f theirs epoch when tag code days
-  log "root: $ROOT"
-  scratch="$(mktemp -d "${TMPDIR:-/tmp}/limen-install.XXXXXX")"
-  SCRATCH+=("$scratch")
-  write_config "$scratch"
-  if [ ! -f "$ROOT/hermetic.yaml" ]; then
-    err "pins: no toolset in this root — run limen-install"
+  local bad=0 config f epoch when tag code days
+  if [ ! -x "$(hermetic_bin)" ]; then
+    err "toolset: no hermetic on this machine — run limen-install"
     bad=1
   else
-    for f in hermetic.yaml registry.yaml root-policy.yaml; do
-      theirs="$ROOT/${f#root-}"
-      if ! cmp -s "$scratch/$f" "$theirs"; then
-        err "pins: $theirs is not what this script writes: the root is behind it, or ahead of this copy of it"
-        bad=1
-      fi
-    done
-    [ "$bad" = 1 ] || ok "pins: the root holds this script's"
+    config="$(root_dir config)"
+    log "root: $config"
+    if [ ! -f "$config/hermetic.toml" ]; then
+      err "toolset: no manifest in this root — run limen-install"
+      bad=1
+    else
+      for f in hermetic.toml hermetic.lock; do
+        if ! cmp -s "$TOOLSET/$f" "$config/$f"; then
+          err "toolset: $config/$f is not the one beside this script: the root is behind it, or ahead of this copy of it"
+          bad=1
+        fi
+      done
+      [ "$bad" = 1 ] || ok "toolset: the root holds this script's"
+    fi
   fi
   if ! is_macos; then
-    log "nightly job: none on this platform; the root moves when this script is run"
+    log "nightly job: none on this platform; the toolset moves when this script is run"
     return "$bad"
   fi
   if [ "${LIMEN_INSTALL_NO_LAUNCHD:-}" = 1 ]; then
@@ -933,8 +732,8 @@ preflight_writes
 take_lock
 install_hermetic
 ensure_shell_config
-stage_pins
 install_tools
+refresh_sessions_root
 refresh_ssh_agent
 refresh_sshd
 refresh_taciturn
