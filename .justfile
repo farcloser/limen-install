@@ -32,6 +32,60 @@ installer-checksum:
     fi
     echo "hermetic ${version}: checksums.txt matches the pin"
 
+# The machine's manifest, toolset/hermetic.toml, resolved again into the lock
+# beside it: what follows a version moved in the manifest, by hand or by
+# Renovate, whose branch the checksum workflow runs this on. The lock is
+# written by the hermetic the installer pins, installed as the installer
+# installs it (its own function, lifted), since that is the one that reads the
+# lock on a machine; in a throwaway root, where the manifest is the root's own
+# as it is on a machine. Nothing of this repository's environment reaches it
+# but the network and a token for GitHub's API.
+[unix]
+toolset-lock:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    scratch=$(mktemp -d "${TMPDIR:-/tmp}/toolset-lock.XXXXXX")
+    # hermetic's store is read-only, to its owner too.
+    trap 'chmod -R u+w "$scratch" && rm -rf "$scratch"' EXIT
+    lift() { # lift <function>...: each function's text, from the script
+        for name in "$@"; do
+            sed -n "/^$name() {/,/^}\$/p" limen-install | grep . || { echo "toolset-lock: \`$name() {\` not found in limen-install" >&2; exit 1; }
+        done
+    }
+    {
+        # shellcheck disable=SC2016 # the harness's own variables, expanded when it runs
+        printf 'set -euo pipefail\nlog() { :; }\nok() { :; }\nerr() { printf "%%s\\n" "$*" >&2; }\nOWN=%q\nPROGRAMS="$OWN/bin"\nSCRATCH=()\n' "$scratch/own"
+        sed -n '/^readonly HERMETIC_VERSION=/p; /^readonly HERMETIC_CHECKSUMS_SHA256=/p; /^is_windows() {/p' limen-install
+        lift verify_sha256 hermetic_asset programs hermetic_bin install_hermetic
+        printf 'install_hermetic\n'
+    } > "$scratch/harness"
+    for line in 'readonly HERMETIC_VERSION=' 'readonly HERMETIC_CHECKSUMS_SHA256=' 'is_windows() {'; do
+        grep -qF -- "$line" "$scratch/harness" || { echo "toolset-lock: \`$line\` not found in limen-install" >&2; exit 1; }
+    done
+    # clean <command…>: the command with the system's tools and nothing of
+    # this repository's environment, which names a root of its own.
+    clean() {
+        env -i HOME="$scratch" PATH=/usr/bin:/bin:/usr/sbin:/sbin TMPDIR="${TMPDIR:-/tmp}" \
+            HERMETIC_GITHUB_TOKEN="${HERMETIC_GITHUB_TOKEN:-${GITHUB_TOKEN:-}}" \
+            HTTP_PROXY="${HTTP_PROXY:-}" HTTPS_PROXY="${HTTPS_PROXY:-}" NO_PROXY="${NO_PROXY:-}" \
+            http_proxy="${http_proxy:-}" https_proxy="${https_proxy:-}" no_proxy="${no_proxy:-}" \
+            "$@"
+    }
+    clean bash "$scratch/harness"
+    mkdir "$scratch/root"
+    cp toolset/hermetic.toml toolset/hermetic.lock "$scratch/root/"
+    clean env HERMETIC_HOME="$scratch/root" "$scratch/own/bin/hermetic" lock --global
+    if cmp -s "$scratch/root/hermetic.lock" toolset/hermetic.lock; then
+        echo "toolset-lock: toolset/hermetic.lock answers its manifest"
+    else
+        cat "$scratch/root/hermetic.lock" > toolset/hermetic.lock
+        echo "toolset-lock: toolset/hermetic.lock written again"
+    fi
+
+[windows]
+toolset-lock:
+    @echo "toolset-lock: unix only, where the checksum workflow runs it"
+
 # The checksum workflow's two steps of its own, lifted from the workflow as
 # they are written and run here, since nothing runs the workflow but a
 # Renovate branch. The step that recomputes the sha256 of the Git for Windows
@@ -40,8 +94,8 @@ installer-checksum:
 # build (whose asset leaves the build number out) and for a rebuild, and
 # nothing else in the script may move. The step that commits runs in a
 # throwaway repository against a curl that keeps what it is sent: the commit
-# carries the scripts that changed, and only those, and none is made when
-# none did.
+# carries the files that changed, of the three the workflow writes, and only
+# those, and none is made when none did.
 [unix]
 checksum-steps:
     #!/usr/bin/env bash
@@ -138,16 +192,17 @@ checksum-steps:
     } > "$scratch/commit"
     grep -qF 'createCommitOnBranch' "$scratch/commit" || { echo "limen-install: the step that commits was not found in the workflow" >&2; exit 1; }
     repo="$scratch/repo"
-    mkdir "$repo"
+    mkdir -p "$repo/toolset"
     cp limen-install limen-install.ps1 "$repo/"
+    cp toolset/hermetic.lock "$repo/toolset/"
     git -C "$repo" init -q
-    git -C "$repo" add limen-install limen-install.ps1
+    git -C "$repo" add limen-install limen-install.ps1 toolset/hermetic.lock
     git -C "$repo" -c user.name=test -c user.email=test@example.com -c commit.gpgsign=false -c core.hooksPath=/dev/null commit -q -m scripts
     head=$(git -C "$repo" rev-parse HEAD)
     # committed <file…>: what the step sends once those files have changed:
     # the paths it commits, in one line, or `none` when it sends nothing.
     committed() {
-        git -C "$repo" checkout -q -- limen-install limen-install.ps1
+        git -C "$repo" checkout -q -- limen-install limen-install.ps1 toolset/hermetic.lock
         for file in "$@"; do echo '# moved' >> "$repo/$file"; done
         rm -f "$scratch/sent" "$scratch/output"
         (cd "$repo" && SENT="$scratch/sent" BRANCH=renovate/some-branch TOKEN=none GITHUB_REPOSITORY=farcloser/limen-install \
@@ -162,6 +217,7 @@ checksum-steps:
     [ ! -s "$scratch/output" ] || { echo "limen-install: the step reports a commit it did not make: $(cat "$scratch/output")" >&2; exit 1; }
     [ "$(committed limen-install)" = limen-install ] || { echo "limen-install: with limen-install changed, the step committed: $(committed limen-install)" >&2; exit 1; }
     [ "$(committed limen-install.ps1)" = limen-install.ps1 ] || { echo "limen-install: with limen-install.ps1 changed, the step committed: $(committed limen-install.ps1)" >&2; exit 1; }
+    [ "$(committed toolset/hermetic.lock)" = toolset/hermetic.lock ] || { echo "limen-install: with the toolset's lock changed, the step committed: $(committed toolset/hermetic.lock)" >&2; exit 1; }
     [ "$(committed limen-install limen-install.ps1)" = 'limen-install limen-install.ps1' ] || { echo "limen-install: with both scripts changed, the step committed: $(committed limen-install limen-install.ps1)" >&2; exit 1; }
     # The last request, whole: the files as they are in the tree, on the
     # branch and over the head the step was given, and the commit reported.
@@ -187,10 +243,12 @@ checksum-steps:
     @echo "limen-install: the checksum workflow's steps are run on unix, where the workflow runs"
 
 # The installer end to end, in a throwaway HOME with the system's tools and
-# nothing of this machine's: hermetic and limen installed into the default
-# root under that HOME, the pins written, the rc appended, and on macOS the
-# nightly agent's runner and plist written and valid. Run from that HOME, as
-# a user would, so no project manifest is in reach. On a developer machine
+# nothing of this machine's: hermetic and its launcher installed into the
+# script's own directory under that HOME, the machine's manifest and its lock
+# copied into hermetic's root, the toolset installed and linked, the rc
+# appended, and on macOS the nightly agent's runner and plist written and
+# valid. Run from that HOME, as a user would, so no project is in reach. On a
+# developer machine
 # LIMEN_INSTALL_NO_LAUNCHD keeps both services out of the machine's launchd
 # domain, where the nightly job would collide with the real one's label and
 # the ssh-agent step would replace the real agent with a throwaway package;
@@ -203,19 +261,39 @@ smoke:
     #!/usr/bin/env bash
     set -euo pipefail
     home=$(mktemp -d "${TMPDIR:-/tmp}/limen-install-smoke.XXXXXX")
-    trap 'rm -rf "$home"' EXIT
+    # hermetic's store is read-only, to its owner too: a root is removed once
+    # it is made writable again.
+    gone() { chmod -R u+w "$1" && rm -rf "$1"; }
+    trap 'gone "$home"' EXIT
     script="$PWD/limen-install"
+    toolset="$PWD/toolset"
+    # hermetic's root under that HOME: where it keeps the manifest, and where
+    # it links the names.
     if [ "$(uname -s)" = Darwin ]; then
-        root="$home/Library/Application Support/hermetic"
+        config="$home/Library/Application Support/hermetic"
+        data="$config"
     else
-        root="$home/.local/share/hermetic"
+        config="$home/.config/hermetic"
+        data="$home/.local/share/hermetic"
     fi
-    installer() {
+    own="$home/.local/share/limen-install"
+    # machine <command…>: the command from the throwaway HOME, with nothing of
+    # this machine's but its network.
+    machine() {
         (cd "$home" && env -i HOME="$home" USER="${USER:-}" SHELL=/bin/bash PATH=/usr/bin:/bin:/usr/sbin:/sbin TMPDIR="${TMPDIR:-/tmp}" \
-            GITHUB_TOKEN="${GITHUB_TOKEN:-}" HERMETIC_GITHUB_TOKEN="${HERMETIC_GITHUB_TOKEN:-${AQUA_GITHUB_TOKEN:-${GITHUB_TOKEN:-}}}" \
+            HERMETIC_GITHUB_TOKEN="${HERMETIC_GITHUB_TOKEN:-${GITHUB_TOKEN:-}}" \
             HTTP_PROXY="${HTTP_PROXY:-}" HTTPS_PROXY="${HTTPS_PROXY:-}" NO_PROXY="${NO_PROXY:-}" \
             http_proxy="${http_proxy:-}" https_proxy="${https_proxy:-}" no_proxy="${no_proxy:-}" \
-            LIMEN_INSTALL_NO_LAUNCHD="$([ -n "${GITHUB_ACTIONS:-}" ] && echo 0 || echo 1)" bash "$script" "$@")
+            "$@")
+    }
+    installer() {
+        machine env LIMEN_INSTALL_NO_LAUNCHD="$([ -n "${GITHUB_ACTIONS:-}" ] && echo 0 || echo 1)" bash "$script" "$@"
+    }
+    # typed <command…>: the command as a new shell of that HOME types it, with
+    # the PATH the rc gives it and no other way to the toolset.
+    typed() {
+        # shellcheck disable=SC2016 # the new shell's own variables
+        machine bash -c '. "$HOME/.bashrc"; "$@"' typed "$@"
     }
     says() { # says <exit> <text>: --status ends that way and says that
         code=0
@@ -227,60 +305,67 @@ smoke:
         fi
     }
     # --status on a machine the script never ran on: said, and nothing made.
-    says 1 'no toolset in this root'
-    [ ! -e "$root" ] || { echo "limen-install: --status made $root" >&2; exit 1; }
-    # A root another run holds: the script stops before it writes anything,
-    # and names the process and the lock.
-    sleep 60 &
-    holder=$!
-    mkdir -p "$root/.lock" && echo "$holder" > "$root/.lock/pid"
-    if installer > "$home/refused" 2>&1; then
-        echo "limen-install: a run went ahead on a root another process holds" >&2
+    says 1 'no hermetic on this machine'
+    if [ -e "$config" ] || [ -e "$data" ] || [ -e "$own" ]; then
+        echo "limen-install: --status made a directory under $home" >&2
         exit 1
     fi
-    if ! grep -qF "process $holder" "$home/refused" || ! grep -qF "$root/.lock" "$home/refused"; then
+    # A machine another run holds: the script stops before it writes
+    # anything, and names the process and the lock.
+    sleep 60 &
+    holder=$!
+    mkdir -p "$own/lock" && echo "$holder" > "$own/lock/pid"
+    if installer > "$home/refused" 2>&1; then
+        echo "limen-install: a run went ahead on a machine another process holds" >&2
+        exit 1
+    fi
+    if ! grep -qF "process $holder" "$home/refused" || ! grep -qF "$own/lock" "$home/refused"; then
         echo "limen-install: the refusal does not name the holder and its lock:" >&2
         cat "$home/refused" >&2
         exit 1
     fi
-    if [ "$(ls -A "$root")" != .lock ] || [ "$(cat "$root/.lock/pid")" != "$holder" ]; then
-        echo "limen-install: a refused run wrote to the root, or took the holder's lock:" >&2
-        ls -A "$root" >&2
+    if [ "$(ls -A "$own")" != lock ] || [ "$(cat "$own/lock/pid")" != "$holder" ] || [ -e "$config" ] || [ -e "$data" ]; then
+        echo "limen-install: a refused run wrote under $home, or took the holder's lock:" >&2
+        ls -A "$own" >&2
         exit 1
     fi
     kill "$holder" && wait "$holder" 2> /dev/null || true
-    rm -rf "$root/.lock" "$home/refused"
-    # The stage a killed run left: the install must end well over it, and
-    # leave none (below).
-    mkdir -p "$root/.pins" && echo stale > "$root/.pins/stale"
+    rm -rf "$own/lock" "$home/refused"
     installer
-    test -s "$root/hermetic.yaml"
-    # The pins are staged, then renamed into place: nothing of either is left.
-    if [ -e "$root/.pins" ] || [ -n "$(find "$root" -maxdepth 1 \( -name '.*.yaml.*' -o -name '.*.json.*' \))" ]; then
-        echo "limen-install: a staged pin file was left in $root" >&2
+    # The two programs, in the script's own directory and not in the root's
+    # bin, which is hermetic's to remake.
+    for program in hermetic hermetic-launch; do
+        test -x "$own/bin/$program"
+        [ ! -e "$data/bin/$program" ] || { echo "limen-install: $program was put in the root's bin" >&2; exit 1; }
+    done
+    # The manifest and its lock, as the repository carries them, each renamed
+    # into place: nothing staged is left.
+    for f in hermetic.toml hermetic.lock; do
+        cmp -s "$toolset/$f" "$config/$f" || { echo "limen-install: $config/$f is not toolset/$f" >&2; exit 1; }
+    done
+    if [ -n "$(find "$config" -maxdepth 1 -name '.hermetic.*')" ]; then
+        echo "limen-install: a staged file was left in $config" >&2
         exit 1
     fi
-    # The run held the root's lock and gave it back.
-    if [ -e "$root/.lock" ]; then
-        echo "limen-install: the root's lock outlives the run" >&2
+    # The run held the lock and gave it back.
+    if [ -e "$own/lock" ]; then
+        echo "limen-install: the lock outlives the run" >&2
         exit 1
     fi
-    test -s "$root/aqua-checksums.json"
-    test -x "$root/bin/hermetic"
     # --status on the root the install just made: it holds this script's
-    # pins, a moved file is named, and the report writes nothing.
-    before=$(find "$root" -maxdepth 1 | sort)
-    says 0 "pins: the root holds this script's"
-    for f in hermetic.yaml registry.yaml policy.yaml; do
-        cp "$root/$f" "$home/kept"
-        echo '# moved' >> "$root/$f"
-        says 1 "$root/$f is not what this script writes"
-        cp "$home/kept" "$root/$f"
+    # manifest, a moved file is named, and the report writes nothing.
+    before=$(find "$config" "$own" -maxdepth 1 | sort)
+    says 0 "toolset: the root holds this script's"
+    for f in hermetic.toml hermetic.lock; do
+        cp "$config/$f" "$home/kept"
+        echo '# moved' >> "$config/$f"
+        says 1 "$config/$f is not the one beside this script"
+        cp "$home/kept" "$config/$f"
     done
     code=0
     installer --bogus > "$home/status" 2>&1 || code=$?
     [ "$code" = 2 ] || { echo "limen-install: an unknown argument ended $code, want 2" >&2; exit 1; }
-    [ "$(find "$root" -maxdepth 1 | sort)" = "$before" ] || { echo "limen-install: --status or a refused argument changed the root" >&2; exit 1; }
+    [ "$(find "$config" "$own" -maxdepth 1 | sort)" = "$before" ] || { echo "limen-install: --status or a refused argument changed the root" >&2; exit 1; }
     if [ "$(uname -s)" = Darwin ]; then
         # How the nightly job's last run ended, as its runner writes it.
         ended="$home/.local/share/limen-install/last-run"
@@ -323,20 +408,41 @@ smoke:
     else
         says 0 'nightly job: none on this platform'
     fi
-    grep -qF '/hermetic}/bin' "$home/.bashrc"
-    # The one PATH entry, and limen, gh and its stack extension through
-    # their links, from a directory with no project: the root is the
-    # binary's default under this HOME, and a root pin answers where no
-    # project's does.
-    (cd "$home" && env -i HOME="$home" PATH="$root/bin:/usr/bin:/bin:/usr/sbin:/sbin" limen version)
-    (cd "$home" && env -i HOME="$home" PATH="$root/bin:/usr/bin:/bin:/usr/sbin:/sbin" gh --version > /dev/null)
-    (cd "$home" && env -i HOME="$home" PATH="$root/bin:/usr/bin:/bin:/usr/sbin:/sbin" gh-stack --version > /dev/null)
+    # The rc line, once, and what a new shell gets from it: hermetic and the
+    # toolset's names, from a directory with no project, where the machine's
+    # manifest answers. hermetic's own check of a root ends well there: the
+    # launcher, the links, the directory of names on PATH.
+    [ "$(grep -c '^# hermetic$' "$home/.bashrc")" = 1 ] || { echo "limen-install: the rc holds the hermetic line $(grep -c '^# hermetic$' "$home/.bashrc") times after a status and a run" >&2; exit 1; }
+    [ "$(typed hermetic version)" = "$(sed -n 's/^readonly HERMETIC_VERSION="\(.*\)"$/\1/p' limen-install)" ] || { echo "limen-install: a new shell's hermetic says $(typed hermetic version)" >&2; exit 1; }
+    typed hermetic doctor > "$home/doctor" 2>&1 || { echo "limen-install: hermetic doctor does not end well in a new shell:" >&2; cat "$home/doctor" >&2; exit 1; }
+    typed limen version
+    typed gh --version > /dev/null
+    typed gh-stack --version > /dev/null
+    # A second run changes nothing a first one made: the rc line is not
+    # written again, and the toolset is found installed.
+    installer > "$home/again" 2>&1 || { echo "limen-install: a second run did not end well:" >&2; cat "$home/again" >&2; exit 1; }
+    [ "$(grep -c '^# hermetic$' "$home/.bashrc")" = 1 ] || { echo "limen-install: a second run wrote the rc line again" >&2; exit 1; }
+    # The sessions' root, a root of its own that the script is told of: it
+    # gets the manifest, the toolset and its links at the run that moves the
+    # machine's, and a name typed under it through the machine's link is
+    # answered from it. One that is gone is said, and ends no run.
+    sessions="$home/the sessions/hermetic"
+    mkdir -p "$sessions"
+    printf '%s\n' "$sessions" > "$own/sessions-root"
+    installer > "$home/again" 2>&1 || { echo "limen-install: a run with a sessions' root did not end well:" >&2; cat "$home/again" >&2; exit 1; }
+    for f in hermetic.toml hermetic.lock; do
+        cmp -s "$toolset/$f" "$sessions/$f" || { echo "limen-install: the sessions' root does not hold toolset/$f" >&2; exit 1; }
+    done
+    [ "$(typed env HERMETIC_HOME="$sessions" hermetic which --global limen)" != "$(typed hermetic which --global limen)" ] || { echo "limen-install: the sessions' root runs limen from the machine's store" >&2; exit 1; }
+    typed env HERMETIC_HOME="$sessions" limen version > /dev/null
+    gone "$home/the sessions"
+    installer > "$home/again" 2>&1 || { echo "limen-install: a run whose sessions' root is gone did not end well:" >&2; cat "$home/again" >&2; exit 1; }
+    grep -qF "$sessions is gone" "$home/again" || { echo "limen-install: a sessions' root that is gone is not said:" >&2; cat "$home/again" >&2; exit 1; }
+    rm "$own/sessions-root"
     if [ "$(uname -s)" = Darwin ]; then
-        # The macOS toolset resolved by name: a pin that cannot be placed (a
-        # registry not found, a file the tarball lacks) is an error line and
-        # the install still ends, so the run alone proves nothing.
+        # The macOS toolset resolved by name: the files the launchd steps run.
         for tool in ssh-agent-install sshd-install taciturn; do
-            (cd "$home" && env -i HOME="$home" PATH="$root/bin:/usr/bin:/bin:/usr/sbin:/sbin" hermetic which "$tool" > /dev/null)
+            test -x "$(typed hermetic which --global "$tool")"
         done
         test -x "$home/.local/share/limen-install/nightly"
         plutil -lint "$home/Library/LaunchAgents/world.farcloser.limen-install.plist"
@@ -373,7 +479,7 @@ smoke:
             sed -n '/^set -eu$/p' "$home/.local/share/limen-install/nightly"
             # shellcheck disable=SC2016 # the lifted script's own variables
             printf '%s\n' 'tag="$1"; last="$2"; seen="$3"; ends="$4"; ended="$seen.ended"; t=' \
-                'curl() { for arg in "$@"; do url="$arg"; done; printf "%s\n" "$url" > "$seen.url"; }' \
+                'curl() { for arg in "$@"; do url="$arg"; done; printf "%s\n" "$url" >> "$seen.url"; }' \
                 'perl() { : > "$seen.ran"; return "$ends"; }' \
                 'bash() { : > "$seen.ran"; return "$ends"; }'
             sed -n "/^trap 'code=/p" "$home/.local/share/limen-install/nightly"
@@ -398,7 +504,8 @@ smoke:
         [ "$(ran v0.8.9 0)" = '1 not run v0.9.0, ended: v0.8.9 1' ] || { echo "limen-install: an older release, in the runner: $(ran v0.8.9 0)" >&2; exit 1; }
         [ "$(ran v0.10.0 0)" = '0 ran v0.10.0, ended: v0.10.0 0' ] || { echo "limen-install: a later release, in the runner: $(ran v0.10.0 0)" >&2; exit 1; }
         grep -Eq '^[0-9]+ [0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z v0\.10\.0 0$' "$home/seen.ended" || { echo "limen-install: the runner's record of its end reads: $(cat "$home/seen.ended")" >&2; exit 1; }
-        [ "$(cat "$home/seen.url")" = 'https://raw.githubusercontent.com/farcloser/limen-install/refs/tags/v0.10.0/limen-install' ] || { echo "limen-install: the runner fetched $(cat "$home/seen.url")" >&2; exit 1; }
+        fetched=$(sed 's#^https://raw.githubusercontent.com/farcloser/limen-install/refs/tags/v0.10.0/##' "$home/seen.url" | tr '\n' ' ')
+        [ "$fetched" = 'limen-install toolset/hermetic.toml toolset/hermetic.lock ' ] || { echo "limen-install: the runner fetched $(cat "$home/seen.url")" >&2; exit 1; }
         [ "$(ran v0.10.0 1)" = '1 ran v0.9.0, ended: v0.10.0 1' ] || { echo "limen-install: a later release whose installer failed, in the runner: $(ran v0.10.0 1)" >&2; exit 1; }
         if [ -n "${GITHUB_ACTIONS:-}" ]; then
             domain="gui/$(id -u)"
@@ -427,8 +534,9 @@ smoke:
 # Git, or with the script's own machine-wide one, is not run here: a runner
 # has a Git, and `git-plan` fetches and verifies that installer without
 # running it. End to end with a throwaway HOME and LOCALAPPDATA, where
-# git-bash and hermetic take their defaults from, and nothing of the job's
-# toolset: its hermetic, aqua and limen variables are dropped and PATH is
+# git-bash and hermetic take their defaults from (APPDATA too, where hermetic
+# keeps the manifest), and nothing of the job's
+# toolset: its hermetic and limen variables are dropped and PATH is
 # Windows' own, since a login git-bash appends the PATH it is started with to
 # its own. LOCALAPPDATA goes in with backslashes, as Windows sets it, and
 # SHELL not at all, as in a PowerShell window: git-bash sets it itself.
@@ -440,16 +548,19 @@ smoke:
     # colon ends an entry of PATH.
     home=$(cygpath -u "$(mktemp -d "${TMPDIR:-/tmp}/limen-install-smoke.XXXXXX")")
     trap 'rm -rf "$home"' EXIT
-    mkdir -p "$home/AppData/Local"
+    mkdir -p "$home/AppData/Local" "$home/AppData/Roaming"
     root="$home/AppData/Local/hermetic"
+    config="$home/AppData/Roaming/hermetic"
+    programs="$home/AppData/Local/limen-install/bin"
     system=$(cygpath -u "${SYSTEMROOT:-C:\\Windows}")
-    token="${HERMETIC_GITHUB_TOKEN:-${AQUA_GITHUB_TOKEN:-${GITHUB_TOKEN:-}}}"
+    token="${HERMETIC_GITHUB_TOKEN:-${GITHUB_TOKEN:-}}"
     dropped=(SHELL)
     while IFS= read -r name; do
         dropped+=("$name")
-    done < <(compgen -e | grep -E '^(HERMETIC|AQUA|LIMEN)_' || true)
+    done < <(compgen -e | grep -E '^(HERMETIC|LIMEN)_' || true)
     home_windows=$(cygpath -m "$home")
     local_windows=$(cygpath -w "$home/AppData/Local")
+    roaming_windows=$(cygpath -w "$home/AppData/Roaming")
     # machine <path> <command…>: the command from the throwaway HOME, as a
     # user of that machine would run it, with that PATH.
     machine() {
@@ -458,7 +569,7 @@ smoke:
         (
             cd "$home"
             unset "${dropped[@]}"
-            HOME="$home_windows" LOCALAPPDATA="$local_windows" HERMETIC_GITHUB_TOKEN="$token" PATH="$path" "$@"
+            HOME="$home_windows" LOCALAPPDATA="$local_windows" APPDATA="$roaming_windows" HERMETIC_GITHUB_TOKEN="$token" PATH="$path" "$@"
         )
     }
     tag=$(sed -n "s/^\$GitTag = '\(.*\)'$/\1/p" limen-install.ps1)
@@ -492,16 +603,18 @@ smoke:
         said "$line" || { echo "limen-install.ps1: a first run on a machine with someone else's Git does not say \`$line\`" >&2; exit 1; }
     done
     pinned
-    test -s "$root/hermetic.yaml"
-    test -s "$root/aqua-checksums.json"
-    test -x "$root/bin/hermetic.exe"
-    if [ -e "$root/.pins" ] || [ -e "$root/.lock" ]; then
-        echo "limen-install: the stage of the pins or the root's lock outlives the run" >&2
+    for f in hermetic.toml hermetic.lock; do
+        cmp -s "toolset/$f" "$config/$f" || { echo "limen-install: $config/$f is not toolset/$f" >&2; exit 1; }
+    done
+    test -x "$programs/hermetic.exe"
+    test -x "$programs/hermetic-launch.exe"
+    if [ -e "${programs%/bin}/lock" ]; then
+        echo "limen-install: the lock outlives the run" >&2
         exit 1
     fi
     grep -qF '/hermetic}")/bin' "$home/.bashrc"
     # limen and gh through their links, from a directory with no project, and
-    # the one PATH entry as the next git-bash finds it: a login shell, which
+    # the PATH entries as the next git-bash finds them: a login shell, which
     # reads the rc the run appended to, with no other way to the root's bin,
     # where it starts and once it has moved to the checkout, which on a
     # runner is on another drive than the home.
@@ -515,19 +628,22 @@ smoke:
     # shellcheck disable=SC2016 # the new shell's own argument
     machine "/usr/bin:/bin" bash -l -c 'cd "$1" && command -v limen' new-shell "$PWD" || { echo "limen-install: limen is not on the PATH of a new git-bash once it is in $PWD" >&2; bad=1; }
     [ "$bad" = 0 ]
-    # The root as the script reads it, on its own lines from the first to the
-    # one that keeps a preset: Windows' name for it goes in, on any drive,
-    # and git-bash's comes out, for the default root and for a preset one.
+    # The two directories of PATH as the script reads them, on its own lines
+    # from the first to the one that fixes them: Windows' name for each goes
+    # in, on any drive, and git-bash's comes out, for the default root and
+    # for a named one.
     # shellcheck disable=SC2016 # the lifted script's own variables
-    { sed -n '1,/^readonly HERMETIC_ROOT_DIR_PRESET$/p' limen-install; printf '%s\n' 'printf "%s|%s\n" "$ROOT" "$HERMETIC_ROOT_DIR_PRESET"'; } > "$home/names"
-    grep -qx 'readonly HERMETIC_ROOT_DIR_PRESET' "$home/names" || { echo "limen-install: the line that keeps a preset root was not found" >&2; exit 1; }
-    named=$(unset HERMETIC_ROOT_DIR; LOCALAPPDATA='D:\some\place' bash "$home/names")
-    [ "$named" = '/d/some/place/hermetic|' ] || { echo "limen-install: the default root, with LOCALAPPDATA on D:, reads: $named" >&2; exit 1; }
-    named=$(HERMETIC_ROOT_DIR='D:\some\root' bash "$home/names")
-    [ "$named" = '/d/some/root|/d/some/root' ] || { echo "limen-install: a preset root on D: reads: $named" >&2; exit 1; }
+    { sed -n '1,/^readonly LINKS OWN$/p' limen-install; printf '%s\n' 'printf "%s|%s\n" "$LINKS" "$OWN"'; } > "$home/names"
+    grep -qx 'readonly LINKS OWN' "$home/names" || { echo "limen-install: the line that fixes the directories of PATH was not found" >&2; exit 1; }
+    # Under the machine's PATH: a link of this repository's own tools, which
+    # `dirname` is here, takes the root named below for its own.
+    named=$(machine "/usr/bin:/bin" env LOCALAPPDATA='D:\some\place' bash "$home/names")
+    [ "$named" = '/d/some/place/hermetic/bin|/d/some/place/limen-install' ] || { echo "limen-install: the default directories, with LOCALAPPDATA on D:, read: $named" >&2; exit 1; }
+    named=$(machine "/usr/bin:/bin" env HERMETIC_HOME='D:\some\root' LOCALAPPDATA='D:\some\place' bash "$home/names")
+    [ "$named" = '/d/some/root/bin|/d/some/place/limen-install' ] || { echo "limen-install: with a root named on D:, the directories read: $named" >&2; exit 1; }
     # --status on the root the install just made.
     machine "/usr/bin:/bin" bash "$PWD/limen-install" --status > "$home/status" 2>&1 || { echo "limen-install: --status did not end well on the root the install made:" >&2; cat "$home/status" >&2; exit 1; }
-    for line in "pins: the root holds this script's" 'nightly job: none on this platform'; do
+    for line in "toolset: the root holds this script's" 'nightly job: none on this platform'; do
         grep -qF -- "$line" "$home/status" || { echo "limen-install: --status does not say \`$line\`:" >&2; cat "$home/status" >&2; exit 1; }
     done
     # The next run finds its own Git at the pin and fetches nothing.
@@ -665,13 +781,14 @@ git-plan:
 git-plan:
     @echo "limen-install.ps1: its own functions are run on Windows, under its PowerShell"
 
-# limen-install's write of the pins into the root, which the sessions' tool
-# root reads through links at any hour: `put` and `install_tools`, lifted as
-# merge-settings lifts its function, run on a throwaway root with a stand-in
-# for hermetic that checks what the root holds each time it is called. The
-# root must never hold pins without their checksums, every file must arrive
-# by a rename (a hard link to the old file keeps the old bytes), and a run
-# whose checksums fail must leave the root as it was.
+# limen-install's write of the machine's manifest into hermetic's root, which
+# a typed name reads at any hour: `put`, `root_dir` and `install_tools`, lifted
+# as merge-settings lifts its function, run on a throwaway root with a
+# stand-in for hermetic that checks what the root holds each time it is
+# called. Each file must arrive by a rename (a hard link to the old file keeps
+# the old bytes), the toolset is installed from the files the root then holds,
+# and a root hermetic refuses, or one whose names are linked elsewhere than
+# the directory the script puts on PATH, is left as it was.
 [unix]
 pin-write:
     #!/usr/bin/env bash
@@ -682,83 +799,89 @@ pin-write:
     root="$scratch/the root"
     harness="$scratch/harness"
     standin="$scratch/hermetic"
-    files="hermetic.yaml registry.yaml policy.yaml aqua-checksums.json"
-    # The stand-in: `--log-level warn -c <config> <command> [flag]`. Each call
-    # checks the root as a reader would find it at that moment, then does
-    # what the command does to the checksums beside the config it is given.
+    files="hermetic.toml hermetic.lock"
+    mkdir "$scratch/toolset"
+    printf 'new manifest\n' > "$scratch/toolset/hermetic.toml"
+    printf 'new lock\n' > "$scratch/toolset/hermetic.lock"
+    # The stand-in: `root`, `install --global`, `setup`. Each call that
+    # changes something checks the root as hermetic would find it then.
     # shellcheck disable=SC2016 # the stand-in's own variables, expanded when it runs
     printf '%s\n' '#!/bin/sh' 'set -eu' \
-        'config="$4"; call="$5${6:+ $6}"; dir="${config%/*}"' \
+        'call="$*"' \
         'holds() { [ "$(cat "$ROOT/$1")" = "$2" ] || { echo "pin-write: at \`$call\` the root'"'"'s $1 is \`$(cat "$ROOT/$1")\`, want \`$2\`" >&2; exit 1; }; }' \
-        'staged() { [ "$dir" = "$ROOT/.pins" ] || { echo "pin-write: \`$call\` on $config, not on the stage" >&2; exit 1; }; }' \
         'echo "$call" >> "$CALLS"' \
         'case "$call" in' \
-        '  update-checksum)' \
-        '    staged; holds hermetic.yaml "old pins"; holds aqua-checksums.json "old checksums"' \
-        '    [ ! -e "$dir/policy.yaml" ] || { echo "pin-write: a policy.yaml beside the staged config" >&2; exit 1; }' \
-        '    [ "$(cat "$dir/aqua-checksums.json")" = "old checksums" ] || { echo "pin-write: the stage does not start from the root'"'"'s checksums" >&2; exit 1; }' \
-        '    [ "${FAIL:-}" != checksums ] || exit 1' \
-        '    echo "old and new checksums" > "$dir/aqua-checksums.json" ;;' \
-        '  "update-checksum --prune")' \
-        '    staged; holds hermetic.yaml "new pins"; holds registry.yaml "new registry"; holds policy.yaml "new policy"' \
-        '    holds aqua-checksums.json "old and new checksums"' \
-        '    echo "new checksums" > "$dir/aqua-checksums.json" ;;' \
-        '  "install -a")' \
-        '    [ "$config" = "$ROOT/hermetic.yaml" ] || { echo "pin-write: install on $config" >&2; exit 1; }' \
-        '    holds hermetic.yaml "new pins"; holds aqua-checksums.json "new checksums"' \
-        '    [ ! -e "$ROOT/.pins" ] || { echo "pin-write: the stage outlives the write" >&2; exit 1; } ;;' \
+        '  root)' \
+        '    [ "${FAIL:-}" != root ] || { echo "error: the directory holds an earlier hermetic" >&2; exit 1; }' \
+        '    printf "config\t%s\ndata\t%s\nstate\t%s\ncache\t%s\n" "$ROOT" "${DATA:-$ROOT}" "$ROOT" "$ROOT" ;;' \
+        '  "install --global")' \
+        '    holds hermetic.toml "new manifest"; holds hermetic.lock "new lock"' \
+        '    [ "${FAIL:-}" != install ] || exit 10 ;;' \
+        '  setup) ;;' \
         '  *) echo "pin-write: unexpected call \`$call\`" >&2; exit 1 ;;' \
         'esac' > "$standin"
     chmod 755 "$standin"
     {
-        # shellcheck disable=SC2016 # the harness's own $ROOT, expanded when it runs
-        printf 'set -euo pipefail\nok() { :; }\nROOT=%q\nSTAGE="$ROOT/.pins"\nhermetic_bin() { echo %q; }\n' "$root" "$standin"
-        # Every rename, watched: what a reader finds between two of them.
-        # shellcheck disable=SC2016 # the harness's own variables
-        printf '%s\n' 'mv() {' '  command mv "$@"' \
-            '  if [ "$(cat "$ROOT/hermetic.yaml")" = "new pins" ] && [ "$(cat "$ROOT/aqua-checksums.json")" = "old checksums" ]; then' \
-            '    echo "pin-write: the root holds the new pins with the old checksums" >&2; exit 1' \
-            '  fi' '}'
+        # shellcheck disable=SC2016 # the harness's own variables, expanded when it runs
+        printf 'set -euo pipefail\nok() { :; }\nerr() { printf "%%s\\n" "$*" >&2; }\nis_windows() { false; }\nlimen() { echo limen; }\nTOOLSET=%q\nLINKS=%q\nhermetic_bin() { echo %q; }\n' "$scratch/toolset" "$root/bin" "$standin"
         sed -n '/^put() {/,/^}$/p' limen-install
+        sed -n '/^root_dir() {/,/^}$/p' limen-install
         sed -n '/^install_tools() {$/,/^}$/p' limen-install
         printf 'install_tools\n'
     } > "$harness"
-    for line in 'put() {' 'install_tools() {'; do
+    for line in 'put() {' 'root_dir() {' 'install_tools() {'; do
         grep -qF -- "$line" "$harness" || { echo "pin-write: \`$line\` not found in limen-install" >&2; exit 1; }
     done
-    # A root with yesterday's files, a hard link to each, and today's stage.
+    # A root with yesterday's files, and a hard link to each.
     fresh() {
         rm -rf "$root" "$scratch/witness" "$scratch/calls"
-        mkdir -p "$root/.pins" "$scratch/witness"
-        printf 'old pins\n' > "$root/hermetic.yaml"
-        printf 'old registry\n' > "$root/registry.yaml"
-        printf 'old policy\n' > "$root/policy.yaml"
-        printf 'old checksums\n' > "$root/aqua-checksums.json"
+        mkdir -p "$root" "$scratch/witness"
+        printf 'old manifest\n' > "$root/hermetic.toml"
+        printf 'old lock\n' > "$root/hermetic.lock"
         for f in $files; do ln "$root/$f" "$scratch/witness/$f"; done
-        printf 'new pins\n' > "$root/.pins/hermetic.yaml"
-        printf 'new registry\n' > "$root/.pins/registry.yaml"
-        printf 'new policy\n' > "$root/.pins/root-policy.yaml"
+    }
+    # kept: the root is as `fresh` made it.
+    kept() {
+        for f in $files; do
+            [ "$root/$f" -ef "$scratch/witness/$f" ] || { echo "pin-write: $f changed in a run that $1" >&2; exit 1; }
+        done
     }
     fresh
     ROOT="$root" CALLS="$scratch/calls" bash "$harness"
-    [ "$(tr '\n' ',' < "$scratch/calls")" = 'update-checksum,update-checksum --prune,install -a,' ] || { echo "pin-write: hermetic was called as: $(tr '\n' ',' < "$scratch/calls")" >&2; exit 1; }
-    echo "ordered: the checksums of old and new pins, then the pins, then the prune"
+    [ "$(grep -v -x root "$scratch/calls" | tr '\n' ',')" = 'install --global,setup,' ] || { echo "pin-write: hermetic was called as: $(tr '\n' ',' < "$scratch/calls")" >&2; exit 1; }
+    echo "ordered: the manifest and its lock, then the install from them, then the links"
     for f in $files; do
-        old="old ${f%.*}"; old="${old/hermetic/pins}"; old="${old/aqua-checksums/checksums}"
+        old="old ${f#hermetic.}"; old="${old/toml/manifest}"
         [ "$(cat "$scratch/witness/$f")" = "$old" ] || { echo "pin-write: $f was written over, not renamed in: its old link reads \`$(cat "$scratch/witness/$f")\`" >&2; exit 1; }
         [ ! "$root/$f" -ef "$scratch/witness/$f" ] || { echo "pin-write: $f was not replaced" >&2; exit 1; }
     done
-    [ "$(find "$root" -mindepth 1 | wc -l | tr -d ' ')" = 4 ] || { echo "pin-write: the root holds more than its four files:" >&2; find "$root" -mindepth 1 >&2; exit 1; }
-    echo "renames: each of the four files, nothing staged left behind"
+    [ "$(find "$root" -mindepth 1 | wc -l | tr -d ' ')" = 2 ] || { echo "pin-write: the root holds more than its two files:" >&2; find "$root" -mindepth 1 >&2; exit 1; }
+    echo "renames: each of the two files, nothing staged left behind"
     fresh
-    if ROOT="$root" CALLS="$scratch/calls" FAIL=checksums bash "$harness" 2> "$scratch/err"; then
-        echo "pin-write: a run whose checksums failed ended well" >&2
+    if ROOT="$root" CALLS="$scratch/calls" FAIL=root bash "$harness" 2> "$scratch/err"; then
+        echo "pin-write: a run on a root hermetic refuses ended well" >&2
         exit 1
     fi
-    for f in $files; do
-        [ "$root/$f" -ef "$scratch/witness/$f" ] || { echo "pin-write: $f changed in a run whose checksums failed" >&2; exit 1; }
-    done
-    echo "keeps: the root as it was when the checksums fail"
+    grep -qF 'the directory holds an earlier hermetic' "$scratch/err" || { echo "pin-write: what hermetic says of a root it refuses is not shown: $(cat "$scratch/err")" >&2; exit 1; }
+    kept 'hermetic refused the root of'
+    fresh
+    if ROOT="$root" DATA="$scratch/elsewhere" CALLS="$scratch/calls" bash "$harness" 2> "$scratch/err"; then
+        echo "pin-write: a run whose names are linked off PATH ended well" >&2
+        exit 1
+    fi
+    grep -qF "$scratch/elsewhere/bin" "$scratch/err" || { echo "pin-write: the directory hermetic links its names in is not named: $(cat "$scratch/err")" >&2; exit 1; }
+    kept 'found the names linked off PATH in'
+    echo "keeps: the root as it was when hermetic refuses it, or links its names elsewhere"
+    fresh
+    if ROOT="$root" CALLS="$scratch/calls" FAIL=install bash "$harness" 2> "$scratch/err"; then
+        echo "pin-write: a run whose install failed ended well" >&2
+        exit 1
+    fi
+    if grep -qx setup "$scratch/calls"; then
+        echo "pin-write: the links were made again after an install that failed" >&2
+        exit 1
+    fi
+    echo "ends: on an install that fails, before the links are made again"
 
 [windows]
 pin-write:
@@ -766,11 +889,11 @@ pin-write:
 
 # What limen-install does when a run does not go well, or is given a path
 # that is hard to write down: its functions lifted from the script, as
-# merge-settings lifts its own. One run holds a root at a time, and the lock
-# goes with the run however it ends; a download that fails leaves no scratch
-# behind; and a root, a home or a log whose path holds a quote, a dollar, a
-# backtick or an ampersand comes out of the nightly runner, the launchd plist
-# and the shell rc as the same path.
+# merge-settings lifts its own. One run holds a machine at a time, and the
+# lock goes with the run however it ends; a download that fails leaves no
+# scratch behind; and a root, a home or a log whose path holds a quote, a
+# dollar, a backtick or an ampersand comes out of the nightly runner, the
+# launchd plist and the shell rc as the same path.
 [unix]
 failure-paths:
     #!/usr/bin/env bash
@@ -783,13 +906,14 @@ failure-paths:
             sed -n "/^$name() {/,/^}\$/p" limen-install | grep . || { echo "failure-paths: \`$name() {\` not found in limen-install" >&2; exit 1; }
         done
     }
-    # The lock. The harness is the script's own cleanup, trap and take_lock,
-    # then whatever the row has the run do while it holds the root.
-    root="$scratch/a root"
+    # The lock, in the script's own directory. The harness is the script's
+    # own cleanup, trap and take_lock, then whatever the row has the run do
+    # while it holds the machine.
+    root="$scratch/the script's own"
     locked="$scratch/locked"
     {
         # shellcheck disable=SC2016 # the harness's own variables, expanded when it runs
-        printf 'set -euo pipefail\nerr() { printf "%%s\\n" "$*" >&2; }\nROOT=%q\nLOCK="$ROOT/.lock"\n' "$root"
+        printf 'set -euo pipefail\nerr() { printf "%%s\\n" "$*" >&2; }\nOWN=%q\nLOCK="$OWN/lock"\n' "$root"
         sed -n '/^SCRATCH=()$/p; /^LOCK_HELD=0$/p; /^trap cleanup EXIT$/p' limen-install
         lift cleanup take_lock
         # shellcheck disable=SC2016 # the harness's own argument
@@ -801,48 +925,48 @@ failure-paths:
     # shellcheck disable=SC2016 # the harness's own variables
     held=$(bash "$locked" 'printf "%s %s" "$(cat "$LOCK/pid")" "$$"')
     [ "${held% *}" = "${held#* }" ] || { echo "failure-paths: the lock names process ${held% *}, the run is ${held#* }" >&2; exit 1; }
-    [ ! -e "$root/.lock" ] || { echo "failure-paths: the lock outlives a run that ended well" >&2; exit 1; }
+    [ ! -e "$root/lock" ] || { echo "failure-paths: the lock outlives a run that ended well" >&2; exit 1; }
     bash "$locked" 'exit 3' || true
-    [ ! -e "$root/.lock" ] || { echo "failure-paths: the lock outlives a run that failed" >&2; exit 1; }
+    [ ! -e "$root/lock" ] || { echo "failure-paths: the lock outlives a run that failed" >&2; exit 1; }
     echo "locks: a free root, for the run's own process, and gives it back however the run ends"
     sleep 30 &
     holder=$!
-    mkdir "$root/.lock" && echo "$holder" > "$root/.lock/pid"
+    mkdir "$root/lock" && echo "$holder" > "$root/lock/pid"
     if bash "$locked" 'echo ran' > "$scratch/out" 2> "$scratch/err"; then
         echo "failure-paths: a second run went ahead on a root another holds" >&2
         exit 1
     fi
-    if ! grep -qF "process $holder" "$scratch/err" || ! grep -qF "$root/.lock" "$scratch/err"; then
+    if ! grep -qF "process $holder" "$scratch/err" || ! grep -qF "$root/lock" "$scratch/err"; then
         echo "failure-paths: the refusal does not name the holder and its lock:" >&2
         cat "$scratch/err" >&2
         exit 1
     fi
-    [ ! -s "$scratch/out" ] && [ "$(cat "$root/.lock/pid")" = "$holder" ] || { echo "failure-paths: a refused run ran, or took the holder's lock away" >&2; exit 1; }
+    [ ! -s "$scratch/out" ] && [ "$(cat "$root/lock/pid")" = "$holder" ] || { echo "failure-paths: a refused run ran, or took the holder's lock away" >&2; exit 1; }
     echo "refuses: a root another run holds, and leaves that run its lock"
     kill "$holder" && wait "$holder" 2> /dev/null || true
     [ "$(bash "$locked" 'echo ran')" = ran ] || { echo "failure-paths: a lock whose holder is gone was not taken over" >&2; exit 1; }
-    mkdir "$root/.lock"
+    mkdir "$root/lock"
     [ "$(bash "$locked" 'echo ran')" = ran ] || { echo "failure-paths: a lock with no process in it was not taken over" >&2; exit 1; }
-    [ ! -e "$root/.lock" ] || { echo "failure-paths: the lock outlives the run that took it over" >&2; exit 1; }
+    [ ! -e "$root/lock" ] || { echo "failure-paths: the lock outlives the run that took it over" >&2; exit 1; }
     echo "takes over: a lock whose holder is gone, and one that names nobody"
     # The other run between making its lock and writing its process id into
     # it: the lock names nobody yet, and does within the second.
     sleep 30 &
     holder=$!
-    mkdir "$root/.lock"
-    (sleep 0.3; echo "$holder" > "$root/.lock/pid") &
+    mkdir "$root/lock"
+    (sleep 0.3; echo "$holder" > "$root/lock/pid") &
     if bash "$locked" 'echo ran' > "$scratch/out" 2> "$scratch/err"; then
         echo "failure-paths: a lock whose holder had not written its process id yet was taken" >&2
         exit 1
     fi
     wait $! 2> /dev/null || true
-    if ! grep -qF "process $holder" "$scratch/err" || [ "$(cat "$root/.lock/pid")" != "$holder" ]; then
+    if ! grep -qF "process $holder" "$scratch/err" || [ "$(cat "$root/lock/pid")" != "$holder" ]; then
         echo "failure-paths: the run did not wait for the holder's process id:" >&2
         cat "$scratch/err" >&2
         exit 1
     fi
     kill "$holder" && wait "$holder" 2> /dev/null || true
-    rm -rf "$root/.lock"
+    rm -rf "$root/lock"
     echo "waits: for a holder that has made its lock and not yet signed it"
     # A download that fails: install_hermetic with a curl that does not
     # answer, and the scratch directory it made under TMPDIR.
@@ -850,11 +974,11 @@ failure-paths:
     mkdir "$scratch/tmp"
     {
         # shellcheck disable=SC2016 # the harness's own variables, expanded when it runs
-        printf 'set -euo pipefail\nlog() { :; }\nok() { :; }\nerr() { :; }\nROOT=%q\nLOCK="$ROOT/.lock"\nTMPDIR=%q\n' "$root" "$scratch/tmp"
+        printf 'set -euo pipefail\nlog() { :; }\nok() { :; }\nerr() { :; }\nis_windows() { false; }\nOWN=%q\nLOCK="$OWN/lock"\nPROGRAMS="$OWN/bin"\nTMPDIR=%q\n' "$root" "$scratch/tmp"
         # shellcheck disable=SC2016 # the harness's own variables, expanded when it runs
-        printf 'HERMETIC_VERSION=v0.0.0\nHERMETIC_CHECKSUMS_SHA256=0\nhermetic_bin() { echo "$ROOT/bin/hermetic"; }\nhermetic_asset() { echo asset.tar.gz; }\ncurl() { return 22; }\n'
+        printf 'HERMETIC_VERSION=v0.0.0\nHERMETIC_CHECKSUMS_SHA256=0\nhermetic_asset() { echo asset.tar.gz; }\ncurl() { return 22; }\n'
         sed -n '/^SCRATCH=()$/p; /^LOCK_HELD=0$/p; /^trap cleanup EXIT$/p' limen-install
-        lift cleanup verify_sha256 install_hermetic
+        lift cleanup verify_sha256 programs hermetic_bin install_hermetic
         printf 'install_hermetic\n'
     } > "$failing"
     if bash "$failing"; then
@@ -871,7 +995,12 @@ failure-paths:
     paths="$scratch/paths"
     {
         printf 'set -euo pipefail\nlog() { :; }\nok() { :; }\nerr() { :; }\nis_macos() { true; }\nSCRATCH=()\nSHELL_CHANGED=0\nLAUNCHD_FAILED=0\n'
-        printf 'HOME=%q\nSHELL=/bin/bash\nLIMEN_INSTALL_NO_LAUNCHD=1\nROOT_EXPR=unused\nHERMETIC_ROOT_DIR_PRESET=%q\n' "$home" "$hard/root"
+        # The system's tools, as in the script: a tool of this repository's
+        # own environment is not one to hand a root's name to.
+        printf 'PATH=/usr/bin:/bin:/usr/sbin:/sbin\nHOME=%q\nSHELL=/bin/bash\nLIMEN_INSTALL_NO_LAUNCHD=1\nexport HERMETIC_HOME=%q\nunset XDG_DATA_HOME\n' "$home" "$hard/root"
+        # The two directories of PATH, as the script names them for the rc.
+        # shellcheck disable=SC2016 # the script's own line, looked for as it is written
+        sed -n '/^case "\$OSTYPE" in$/,/^readonly PROGRAMS_EXPR=/p' limen-install | grep . || { echo "failure-paths: the expressions of PATH were not found in limen-install" >&2; exit 1; }
         printf 'NIGHTLY_LABEL=world.example.test\nNIGHTLY_HOUR=4\nNIGHTLY_MINUTE=17\nNIGHTLY_RUNNER=%q\nNIGHTLY_LAST=%q\nNIGHTLY_ENDED=%q\nNIGHTLY_PLIST=%q\nNIGHTLY_LOG=%q\n' \
             "$hard/data/nightly" "$hard/data/last-release" "$hard/data/last-run" "$hard/agents/job.plist" "$hard/logs/job.log"
         lift sh_quote xml_escape shell_rc ensure_shell_config
@@ -885,9 +1014,9 @@ failure-paths:
     sh -n "$hard/data/nightly"
     # The runner's four assignments, run by sh as the runner runs them.
     {
-        grep -E '^(log|last|ended)=|^export HERMETIC_ROOT_DIR=' "$hard/data/nightly"
+        grep -E '^(log|last|ended)=|^export HERMETIC_HOME=' "$hard/data/nightly"
         # shellcheck disable=SC2016 # the runner's own variables
-        printf '%s\n' 'printf "%s\n%s\n%s\n%s\n" "$log" "$last" "$ended" "$HERMETIC_ROOT_DIR"'
+        printf '%s\n' 'printf "%s\n%s\n%s\n%s\n" "$log" "$last" "$ended" "$HERMETIC_HOME"'
     } > "$scratch/assignments"
     printf '%s\n%s\n%s\n%s\n' "$hard/logs/job.log" "$hard/data/last-release" "$hard/data/last-run" "$hard/root" > "$scratch/want"
     sh "$scratch/assignments" > "$scratch/got" || { echo "failure-paths: the runner's assignments do not run:" >&2; cat "$scratch/assignments" >&2; exit 1; }
@@ -904,8 +1033,10 @@ failure-paths:
     PY
     echo "writes down: a hard path into the launchd plist"
     # shellcheck disable=SC2016 # the new shell's own variables
-    first=$(env -i HOME="$home" PATH=/usr/bin:/bin bash -c '. "$HOME/.bashrc"; printf "%s" "${PATH%%:*}"')
-    [ "$first" = "$hard/root/bin" ] || { echo "failure-paths: a shell that reads the rc has \`$first\` first on PATH, want \`$hard/root/bin\`" >&2; exit 1; }
+    # Standard input is not this recipe's: a bash that finds a socket there
+    # takes itself for a remote shell's and reads the rc on its own, first.
+    first=$(env -i HOME="$home" HERMETIC_HOME="$hard/root" PATH=/usr/bin:/bin bash -c '. "$HOME/.bashrc"; printf "%s" "${PATH%:/usr/bin:/bin}"' < /dev/null)
+    [ "$first" = "$hard/root/bin:$home/.local/share/limen-install/bin" ] || { echo "failure-paths: a shell that reads the rc has \`$first\` first on PATH, want \`$hard/root/bin:$home/.local/share/limen-install/bin\`" >&2; exit 1; }
     [ "$(grep -c '^# hermetic$' "$home/.bashrc")" = 1 ] || { echo "failure-paths: a second run wrote the rc line again" >&2; exit 1; }
     echo "writes down: a hard path into the shell rc, once"
 
@@ -1143,7 +1274,8 @@ merge-settings:
     facts = {
         "env.GIT_CONFIG_GLOBAL is the bot's gitconfig": env["GIT_CONFIG_GLOBAL"] == claude + "/gitconfig",
         "env.SSH_AUTH_SOCK is the agent socket": env["SSH_AUTH_SOCK"] == socket,
-        "env.HERMETIC_ROOT_DIR is under the agent root": env["HERMETIC_ROOT_DIR"] == root + "/hermetic",
+        "env.HERMETIC_HOME is under the agent root": env["HERMETIC_HOME"] == root + "/hermetic",
+        "env.HERMETIC_ROOT_DIR is gone": "HERMETIC_ROOT_DIR" not in env,
         "permissions.allow carries the push": "Bash(git push *)" in perms["allow"],
         "autoMode.environment names the organizations, once, after what was there":
             merged["autoMode"]["environment"][-1] == "Source control: github.com/one-org, github.com/other and all repos under them"
@@ -1267,12 +1399,15 @@ merge-settings:
 merge-settings:
     @echo "merge-settings: unix only, as the bash harness it runs limen-install-agent's function in"
 
-# install_agent_root, as limen-install-agent runs it, against a throwaway
-# machine root and sessions' root: the function and the script's own
-# declarations, lifted as merge-settings lifts its own, with a stand-in for
-# the machine's hermetic. The sessions' pins must be the machine's files
-# themselves, so that what limen-install writes at night is what a session
-# reads the next morning: a copy froze them at the day this script last ran.
+# The sessions' tool root, as limen-install-agent makes it: install_agent_root
+# and `put`, lifted from the script, on a throwaway HOME with a stand-in for
+# the machine's hermetic. The root gets the machine's manifest and lock as
+# copies of its own, each renamed in, so a session that types a name while the
+# script runs never finds one absent; the toolset is installed under that root
+# from the files it then holds; limen-install is told where the root is; and
+# gh's stack extension is the machine's link of the name. A machine root that
+# lacks a file, a toolset with no gh-stack, an extension gh installed, and a
+# shell whose root is the sessions' own are refused, with nothing replaced.
 [unix]
 agent-root:
     #!/usr/bin/env bash
@@ -1282,115 +1417,123 @@ agent-root:
     scratch=$(cd -P "$scratch" && pwd -P)
     machine="$scratch/machine root"
     agent="$scratch/home/.local/share/limen-agent"
+    own="$scratch/home/.local/share/limen-install"
     harness="$scratch/harness"
+    standin="$scratch/hermetic"
     mkdir -p "$machine/bin" "$scratch/home"
-    for f in hermetic.yaml registry.yaml policy.yaml aqua-checksums.json; do
+    for f in hermetic.toml hermetic.lock; do
         printf 'first %s\n' "$f" > "$machine/$f"
     done
-    # The toolset's pin of gh's stack extension, which the function asks for.
-    pin='  - name: github/gh-stack@v0.0.0'
-    printf '%s\n' "$pin" >> "$machine/hermetic.yaml"
+    # The machine's link of gh's stack extension, which the function asks for.
+    ln -s "$scratch/launcher" "$machine/bin/gh-stack"
     extension="$agent/share/gh/extensions/gh-stack"
     # The machine's hermetic, as far as the function asks it: where its root
-    # is, and its version.
-    # shellcheck disable=SC2016 # the stand-in's own $1, expanded when it runs
-    printf '%s\n' '#!/bin/sh' 'case "$1" in' "  root-dir) echo \"$machine/store\" ;;" '  version) echo 0.0.0 ;;' 'esac' > "$machine/bin/hermetic"
-    chmod 755 "$machine/bin/hermetic"
+    # is, its version, and an install, which must find the root it is given
+    # holding the machine's two files.
+    # shellcheck disable=SC2016 # the stand-in's own variables, expanded when it runs
+    printf '%s\n' '#!/bin/sh' 'set -eu' 'case "$*" in' \
+        '  root) printf "config\t%s\ndata\t%s\n" "${ANSWERS:-$MACHINE}" "${ANSWERS:-$MACHINE}" ;;' \
+        '  version) echo v0.0.0 ;;' \
+        '  "install --global")' \
+        '    echo "$HERMETIC_HOME" >> "$CALLS"' \
+        '    for f in hermetic.toml hermetic.lock; do' \
+        '      cmp -s "$MACHINE/$f" "$HERMETIC_HOME/$f" || { echo "agent-root: at the install $HERMETIC_HOME/$f is not the machine'"'"'s" >&2; exit 1; }' \
+        '    done ;;' \
+        '  *) echo "agent-root: unexpected call \`$*\`" >&2; exit 1 ;;' \
+        'esac' > "$standin"
+    chmod 755 "$standin"
     {
         printf 'set -euo pipefail\n'
         sed -n '/^PATH="\/usr\/bin:/p' limen-install-agent
-        printf 'ok() { :; }\nerr() { printf "%%s\\n" "$*" >&2; }\nunset CLAUDE_CONFIG_DIR\nHOME=%q\nAGENT_ROOT=%q\nMACHINE_HERMETIC=%q\n' \
-            "$scratch/home" "$agent" "$machine/bin/hermetic"
+        printf 'ok() { :; }\nerr() { printf "%%s\\n" "$*" >&2; }\nunset CLAUDE_CONFIG_DIR XDG_DATA_HOME HERMETIC_HOME\nHOME=%q\nAGENT_ROOT=%q\nMACHINE_HERMETIC=%q\n' \
+            "$scratch/home" "$agent" "$standin"
+        sed -n '/^MACHINE_LINKS=/,/^readonly MACHINE_LINKS$/p' limen-install-agent
         awk '/^readonly CLAUDE_HOME=/{block=1} block && !/^readonly /{exit} block' limen-install-agent
+        sed -n '/^put() {/,/^}$/p' limen-install-agent
         sed -n '/^install_agent_root() {$/,/^}$/p' limen-install-agent
         printf 'install_agent_root\n'
     } > "$harness"
-    for line in 'PATH="/usr/bin:' 'readonly AGENT_HERMETIC=' 'install_agent_root() {'; do
+    for line in 'PATH="/usr/bin:' 'readonly MACHINE_LINKS' 'readonly AGENT_HERMETIC=' 'readonly OWN=' 'put() {' 'install_agent_root() {'; do
         grep -qF -- "$line" "$harness" || { echo "agent-root: \`$line\` not found in limen-install-agent" >&2; exit 1; }
     done
-    linked() { # linked: every pin file and the binary are the machine's own
-        for f in hermetic.yaml registry.yaml policy.yaml aqua-checksums.json bin/hermetic; do
-            if [ ! -L "$agent/hermetic/$f" ] || [ ! "$agent/hermetic/$f" -ef "$machine/$f" ]; then
-                echo "agent-root: $agent/hermetic/$f is not a link to the machine's $f" >&2
-                ls -l "$agent/hermetic" "$agent/hermetic/bin" >&2
+    run() { MACHINE="$machine" CALLS="$scratch/calls" bash "$harness"; }
+    made() { # made: the root holds the machine's two files as its own, and the rest
+        for f in hermetic.toml hermetic.lock; do
+            if [ -L "$agent/hermetic/$f" ] || ! cmp -s "$agent/hermetic/$f" "$machine/$f"; then
+                echo "agent-root: $agent/hermetic/$f is not a copy of the machine's $f" >&2
+                ls -l "$agent/hermetic" >&2
                 exit 1
             fi
         done
+        grep -q '^pass-env = \[$' "$agent/hermetic/config.toml" || { echo "agent-root: the root's configuration passes nothing" >&2; exit 1; }
+        [ "$(cat "$own/sessions-root")" = "$agent/hermetic" ] || { echo "agent-root: limen-install is told the sessions' root is \`$(cat "$own/sessions-root" 2> /dev/null || true)\`" >&2; exit 1; }
         # Where gh looks for the extension: a link to a directory, in it the
-        # machine's hermetic under the extension's name.
-        if [ ! -L "$extension" ] || [ ! "$extension/gh-stack" -ef "$machine/bin/hermetic" ]; then
-            echo "agent-root: $extension/gh-stack is not a link to the machine's hermetic" >&2
+        # machine's link of the extension's name.
+        if [ ! -L "$extension" ] || [ "$(readlink "$extension/gh-stack")" != "$machine/bin/gh-stack" ]; then
+            echo "agent-root: $extension/gh-stack is not a link to the machine's gh-stack" >&2
             ls -l "${extension%/*}" "$extension/" >&2
             exit 1
         fi
     }
-    bash "$harness"
-    linked
-    echo "links: the sessions' pins, binary and gh-stack extension to the machine's"
-    # Sessions run while the script does: at no moment may a pin file, or the
-    # binary every tool of a session is a link to, be absent. A run that finds
-    # the links right replaces none: nothing under the root is newer than the
-    # marker once the script has run a hundred times, and nothing was absent
-    # while this loop looked.
-    : > "$scratch/marker"
+    run
+    made
+    [ "$(cat "$scratch/calls")" = "$agent/hermetic" ] || { echo "agent-root: the toolset was installed under: $(cat "$scratch/calls")" >&2; exit 1; }
+    echo "makes: the sessions' root with the machine's manifest, its toolset, and gh's stack extension"
+    # Sessions run while the script does: at no moment may the manifest or its
+    # lock be absent, however many times the script runs.
     (
         runs=0
         while [ "$runs" -lt 100 ]; do
-            bash "$harness"
+            run
             runs=$((runs + 1))
         done
     ) &
     writer=$!
     gaps=0
     while kill -0 "$writer" 2>/dev/null; do
-        if [ ! -x "$agent/hermetic/bin/hermetic" ] || [ ! -f "$agent/hermetic/hermetic.yaml" ]; then
+        if [ ! -f "$agent/hermetic/hermetic.toml" ] || [ ! -f "$agent/hermetic/hermetic.lock" ]; then
             gaps=$((gaps + 1))
         fi
     done
     wait "$writer"
     if [ "$gaps" -ne 0 ]; then
-        echo "agent-root: $gaps times, while the script ran, the sessions' root had no bin/hermetic or no hermetic.yaml" >&2
+        echo "agent-root: $gaps times, while the script ran, the sessions' root had no manifest or no lock" >&2
         exit 1
     fi
-    replaced=$(find "$agent/hermetic" "$agent/share" -newer "$scratch/marker")
-    if [ -n "$replaced" ]; then
-        echo "agent-root: a run that found the links right wrote under the sessions' root:" >&2
-        printf '%s\n' "$replaced" >&2
-        exit 1
-    fi
-    linked
-    echo "untouched: the links already right, and never absent, while the script runs again"
-    # Links that name another place, as a machine root that moved leaves them.
-    for f in hermetic.yaml registry.yaml policy.yaml aqua-checksums.json bin/hermetic; do
-        ln -sfn "$scratch/elsewhere/$f" "$agent/hermetic/$f"
+    made
+    echo "never absent: the manifest and its lock, while the script runs again"
+    # The machine's toolset moved since: the next run brings the root along.
+    for f in hermetic.toml hermetic.lock; do
+        printf 'second %s\n' "$f" > "$machine/$f"
     done
-    ln -sfn "$scratch/elsewhere/hermetic" "$agent/share/gh-stack/gh-stack"
-    bash "$harness"
-    linked
-    echo "replaces: the links that name another place"
-    # The nightly's write: a new file renamed over the old one.
-    printf 'second\n%s\n' "$pin" > "$machine/.staged" && mv -f "$machine/.staged" "$machine/hermetic.yaml"
-    [ "$(head -1 "$agent/hermetic/hermetic.yaml")" = second ] || { echo "agent-root: the sessions' root did not follow the machine's new pins" >&2; exit 1; }
-    echo "follows: a pin file the machine's installer replaced"
-    # A root an earlier version of the script filled with copies.
-    for f in hermetic.yaml registry.yaml policy.yaml aqua-checksums.json; do
-        rm "$agent/hermetic/$f" && printf 'a stale copy\n' > "$agent/hermetic/$f"
-    done
-    bash "$harness"
-    linked
-    echo "replaces: the copies an earlier run left"
-    rm "$machine/registry.yaml"
-    if bash "$harness" 2> "$scratch/err"; then
-        echo "agent-root: a machine root without its registry was accepted" >&2
+    run
+    made
+    echo "follows: the machine's manifest, at the next run"
+    # An extension link that names another place, as a machine root that
+    # moved leaves it.
+    ln -sfn "$scratch/elsewhere/gh-stack" "$agent/share/gh-stack/gh-stack"
+    run
+    made
+    echo "replaces: a link of the extension that names another place"
+    # kept <why>: the root's two files are as the last good run left them.
+    kept() {
+        for f in hermetic.toml hermetic.lock; do
+            [ "$(cat "$agent/hermetic/$f")" = "second $f" ] || { echo "agent-root: $agent/hermetic/$f changed in a run that $1" >&2; exit 1; }
+        done
+    }
+    mv "$machine/hermetic.lock" "$scratch/lock"
+    if run 2> "$scratch/err"; then
+        echo "agent-root: a machine root without its lock was accepted" >&2
         exit 1
     fi
-    grep -qF 'registry.yaml is missing' "$scratch/err" || { echo "agent-root: the refusal does not name the missing file:" >&2; cat "$scratch/err" >&2; exit 1; }
-    echo "refuses: a machine root that lacks a pin file"
-    printf 'second\n' > "$machine/registry.yaml"
+    grep -qF 'hermetic.lock is missing' "$scratch/err" || { echo "agent-root: the refusal does not name the missing file:" >&2; cat "$scratch/err" >&2; exit 1; }
+    kept 'found the machine without its lock'
+    mv "$scratch/lock" "$machine/hermetic.lock"
+    echo "refuses: a machine root that lacks its lock"
     # An extension gh installed sits where the link goes: a directory of
     # bytes no pin covers. It is named and left as it is.
     rm "$extension" && mkdir "$extension" && printf 'installed by gh\n' > "$extension/gh-stack"
-    if bash "$harness" 2> "$scratch/err"; then
+    if run 2> "$scratch/err"; then
         echo "agent-root: an extension gh installed was accepted in the link's place" >&2
         exit 1
     fi
@@ -1398,37 +1541,28 @@ agent-root:
     [ "$(cat "$extension/gh-stack")" = 'installed by gh' ] || { echo "agent-root: the extension gh installed did not survive the refusal" >&2; exit 1; }
     rm "$extension/gh-stack" && rmdir "$extension"
     echo "refuses: an extension gh installed where the link goes, left as it is"
-    # A toolset from before the pin: the link would name a tool no pin provides.
-    printf 'second\n' > "$machine/hermetic.yaml"
-    if bash "$harness" 2> "$scratch/err"; then
-        echo "agent-root: a toolset that does not pin gh-stack was accepted" >&2
+    # A toolset that provides no gh-stack: the link would name nothing.
+    rm "$machine/bin/gh-stack"
+    if run 2> "$scratch/err"; then
+        echo "agent-root: a toolset that provides no gh-stack was accepted" >&2
         exit 1
     fi
-    grep -qF 'does not pin github/gh-stack' "$scratch/err" || { echo "agent-root: the refusal does not name the missing pin:" >&2; cat "$scratch/err" >&2; exit 1; }
+    grep -qF 'provides no gh-stack' "$scratch/err" || { echo "agent-root: the refusal does not name the missing tool:" >&2; cat "$scratch/err" >&2; exit 1; }
     if [ -e "$extension" ] || [ -L "$extension" ]; then
-        echo "agent-root: the extension was linked for a toolset that does not pin it" >&2
+        echo "agent-root: the extension was linked for a toolset that does not provide it" >&2
         exit 1
     fi
-    printf 'second\n%s\n' "$pin" > "$machine/hermetic.yaml"
-    echo "refuses: a toolset that does not pin gh-stack, nothing linked"
+    ln -s "$scratch/launcher" "$machine/bin/gh-stack"
+    echo "refuses: a toolset that provides no gh-stack, nothing linked"
     # A session's own shell: the machine's hermetic answers the sessions' root.
-    # Four real files there, as a root filled by copies has.
-    for f in hermetic.yaml registry.yaml policy.yaml aqua-checksums.json; do
-        rm "$agent/hermetic/$f" && printf 'the sessions own %s\n' "$f" > "$agent/hermetic/$f"
-    done
-    # shellcheck disable=SC2016 # the stand-in's own $1, expanded when it runs
-    printf '%s\n' '#!/bin/sh' 'case "$1" in' "  root-dir) echo \"$agent/hermetic/store\" ;;" '  version) echo 0.0.0 ;;' 'esac' > "$machine/bin/hermetic"
-    if HERMETIC_ROOT_DIR="$agent/hermetic" bash "$harness" 2> "$scratch/err"; then
+    : > "$scratch/calls"
+    if ANSWERS="$agent/hermetic" MACHINE="$machine" CALLS="$scratch/calls" HERMETIC_HOME="$agent/hermetic" bash -c 'bash "$0"' "$harness" 2> "$scratch/err"; then
         echo "agent-root: a hermetic that answers the sessions' root was accepted" >&2
         exit 1
     fi
-    grep -qF "HERMETIC_ROOT_DIR=$agent/hermetic" "$scratch/err" || { echo "agent-root: the refusal does not name the shell's root:" >&2; cat "$scratch/err" >&2; exit 1; }
-    for f in hermetic.yaml registry.yaml policy.yaml aqua-checksums.json; do
-        if [ -L "$agent/hermetic/$f" ] || [ "$(cat "$agent/hermetic/$f")" != "the sessions own $f" ]; then
-            echo "agent-root: $agent/hermetic/$f did not survive a run from a session's shell" >&2
-            exit 1
-        fi
-    done
+    grep -qF "run this from a shell whose root is the machine's" "$scratch/err" || { echo "agent-root: the refusal does not say whose shell to run from:" >&2; cat "$scratch/err" >&2; exit 1; }
+    kept "ran from a session's shell"
+    [ ! -s "$scratch/calls" ] || { echo "agent-root: a run from a session's shell installed a toolset" >&2; exit 1; }
     echo "refuses: a shell whose hermetic root is the sessions' own, the files untouched"
 
 [windows]

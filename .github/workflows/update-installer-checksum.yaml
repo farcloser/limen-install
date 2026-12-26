@@ -1,7 +1,9 @@
 # Renovate bumps HERMETIC_VERSION in ./limen-install but cannot recompute
 # its sha256 companion, the digest of that release's checksums.txt, nor the
 # sha256 of the four Git for Windows assets that follow $GitTag in
-# ./limen-install.ps1; this pushes the fix-up onto renovate/**
+# ./limen-install.ps1, nor resolve a version it moved in the machine's
+# manifest, toolset/hermetic.toml, into the lock beside it; this pushes the
+# fix-up onto renovate/**
 # (the canonical update-aqua-checksum is limen-pinned, byte-for-byte, and
 # cannot carry it). Same construction as that workflow: `push:` on the
 # branch prefix, never pull_request_target; no credential kept by the
@@ -54,6 +56,13 @@ jobs:
           rm -rf "${tmp}"
           sed -i "s/^readonly HERMETIC_CHECKSUMS_SHA256=\".*\"$/readonly HERMETIC_CHECKSUMS_SHA256=\"${sha}\"/" limen-install
 
+      # After the digest above: the lock is written by the hermetic the
+      # installer pins, which the recipe installs as the installer does.
+      - name: Resolve the machine's manifest into its lock again
+        env:
+          HERMETIC_GITHUB_TOKEN: ${{ github.token }}
+        run: just toolset-lock
+
       # The step's text is also run by `just git-pins`, against a curl of its
       # own, on every platform the tests run on: no `sed -i`, whose argument
       # differs between GNU and BSD.
@@ -89,13 +98,13 @@ jobs:
           # the link step leave .hermetic/aqua-checksums.json rewritten on a
           # registry bump, and a whole-tree guard then committed this file
           # unchanged, whose push re-fired the workflow, every thirty seconds.
-          # Two files, one writer each: a recompute step above only ever edits
-          # its own script, and the payload is the ones that changed.
+          # Three files, one writer each: a step above only ever edits its
+          # own file, and the payload is the ones that changed.
           # createCommitOnBranch carries no file mode, and a script's
           # executable bit survives because the mutation only replaces the
           # blob of an existing path.
           additions='[]'
-          for file in limen-install limen-install.ps1; do
+          for file in limen-install limen-install.ps1 toolset/hermetic.lock; do
             git diff --quiet -- "${file}" && continue
             # On a line of its own: a failure inside an argument is not one
             # the shell stops on, and the commit would carry an empty file.
