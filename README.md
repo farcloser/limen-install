@@ -60,7 +60,7 @@ needs; `limen`, `ssh` and the rest are links there to `hermetic`, which resolves
 from the root's pins and runs the tool. A shell's own aqua, if it has one, is untouched:
 its root, its global config and its policy are its own, and nothing of the toolset is
 exported into the shell beyond the PATH entry. The design is
-[hermetic's docs/design.md](https://github.com/forkcloser/hermetic/blob/main/docs/design.md).
+[hermetic's docs/DESIGN.md](https://github.com/forkcloser/hermetic/blob/main/docs/DESIGN.md).
 
 A machine set up by the previous installer keeps three lines in its rc that nothing reads
 any more, the `# aqua` PATH entry, `AQUA_GLOBAL_CONFIG` and `AQUA_POLICY_CONFIG`: remove
