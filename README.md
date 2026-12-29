@@ -247,8 +247,10 @@ What it does (idempotent — re-run to converge):
   points `HERMETIC_ROOT_DIR`, `GOPATH`, `GOMODCACHE`, `GOCACHE`, `CARGO_HOME`,
   `XDG_CACHE_HOME` and `LIMEN_AGENT_HOME` (the home: slsa-verifier keeps its TUF
   cache under `$HOME/.sigstore` and reads no other variable) into the root; the
-  sandbox's write list becomes the root plus any `--write` directories, and the
-  human's tool roots, Go caches, cargo and sigstore cache leave it. The sessions'
+  sandbox's write list gets the root and any `--write` directories, and the
+  human's tool roots, Go caches, cargo and sigstore cache leave it. Any other entry
+  stays, a `--write` directory of an earlier run included: the settings file is the
+  human's, and the script removes from the list only what it knows. The sessions'
   hermetic root gets the toolset's pins and a `bin/hermetic`, each a symlink to
   the machine root's own file, never a copy: nothing runs this script at night,
   so a copy stays the pin of the day it was made while the machine's moves, and
@@ -330,8 +332,8 @@ would allow every program, not a push.
 sessions push to. It bounds nothing in the rule above. The settings tell the classifier
 those repositories are the machine's own source control (`autoMode.environment`, which
 it reads from the user's settings only), for what it still judges: a pull request, a
-push under `git -C`. Like `--write`, the list is the run's: an organization not named
-again is no longer listed.
+push under `git -C`. Unlike the write list, this one is the run's: an organization not
+named again is no longer listed.
 
 Remaining, per repository: the bot's line in `.lint-signers`, so
 `just lint`'s commit check verifies its signatures — the script prints it.
