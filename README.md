@@ -154,7 +154,7 @@ A second, optional bootstrap sets a machine up so a Claude Code session can
 commit and push as a **dedicated bot identity** — signed commits, over ssh,
 from inside its sandbox — without ever holding a key it could read. The
 reasoning and the doctrine are the "coding agents as contributors" chapter of
-[limen's book](https://github.com/farcloser/limen/tree/main/book); this is
+[the engineering book](https://github.com/farcloser/regula/tree/main/book); this is
 the mechanics. macOS only: the key lives in the Secure Enclave.
 
 Before running it, three manual steps:
