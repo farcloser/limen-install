@@ -33,15 +33,16 @@
 # hermetic root of their own, a home for the verifiers, the Go, cargo and XDG
 # caches. A session may write it, its own project directory (the sandbox always
 # allows the working directory), and any --write directory given, exactly as
-# given; nothing else of the human's: the human's own tool roots leave the
-# sandbox's write list. The root gets the toolset's pins and nothing per
-# repository: sessions approve policies and install pins themselves.
+# given. The human's own tool roots leave the sandbox's write list; an entry
+# this script does not know stays in it, a --write directory of an earlier
+# run included. The root gets the toolset's pins and nothing per repository:
+# sessions approve policies and install pins themselves.
 # Design: limen's book/identity.md, "The bot's sandbox".
 #
 # --org NAME, repeatable, names a GitHub organization or account whose
 # repositories the sessions push to. The settings tell auto mode's classifier
-# they are the machine's own source control; like --write, the list is the
-# run's: an organization not named again is no longer listed.
+# they are the machine's own source control. Unlike the write list, this one
+# is the run's: an organization not named again is no longer listed.
 #
 # <public-key-file> is the bot's public key as the agent prints it (taciturn:
 # `taciturn key list --format ssh`), registered on <login> BOTH as an
