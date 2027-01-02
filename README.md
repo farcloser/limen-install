@@ -160,9 +160,11 @@ the mechanics. macOS only: the key lives in the Secure Enclave.
 Before running it, three manual steps:
 
 1. **A machine-user GitHub account** for the bot (one per person is allowed by
-   GitHub's terms), with two-factor auth. Invite it as an **outside
-   collaborator** with write access on the repositories it may push to —
-   never as an org member, so it inherits no org-wide defaults.
+   GitHub's terms), with two-factor auth. Invite it to the organization as a
+   **member**, and add it to the organization's `agents` team. Its write access
+   comes through that team alone: the organization's base permission for
+   members is read, and every repository grants the team write (the book's
+   [identity and keys](https://github.com/farcloser/regula/blob/main/book/identity.md#the-bots-identity)).
 2. **[taciturn](https://github.com/forkcloser/taciturn)** installed and its agent
    loaded (`taciturn install`), and a key created for the bot that signs
    without a prompt, allowed for `git@github.com` and for the `git` sshsig
@@ -282,7 +284,8 @@ What it does (idempotent — re-run to converge):
   simulator's build, the browser pane's dev servers, the app's host actions); Read and Edit rules
   also become sandbox denials for every command. The sandbox baseline follows: the reviewed
   network allowlist and deny list (added to, never pruned), no mach service, Apple
-  events off, the one exclusion (UTM's `utmctl` by absolute path), and the harness
+  events off, the exclusions (UTM's `utmctl` and Xcode's `stapler validate`, each by
+  absolute path, and farclauder's three calls), and the harness
   settings that go with it (transcripts kept a week, no background traffic; bypass
   mode cannot be refused from user settings). The hand-kept hook that auto-allowed
   sandboxed commands is dropped from the settings (the sandbox auto-allows them
